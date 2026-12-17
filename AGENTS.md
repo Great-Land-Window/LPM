@@ -1,0 +1,50 @@
+# LPM contributor guidance
+
+## Purpose
+
+This repository will document and eventually implement a replacement controller
+for the Lineal Processing Machine (LPM). The legacy sketch is evidence of the
+current machine's behavior and wiring; it is not the source of truth for a new
+design.
+
+## Source hierarchy
+
+1. Confirmed wiring diagrams, part numbers, and measurements.
+2. Decisions recorded in `docs/`.
+3. Observed machine behavior and tests.
+4. The legacy sketch reviewed in [docs/legacy-review.md](docs/legacy-review.md).
+
+Mark anything below level 1 as provisional when it affects hardware, motion,
+or safety.
+
+## Safety-critical changes
+
+- Do not treat a software output as a replacement for the hardwired E-stop or
+  safety relay.
+- Do not enable a spindle during manual jogging or guided calibration.
+- Keep safety behavior explicit in code and documentation. Document the safe
+  state, the trigger, the recovery condition, and how it is verified.
+- Do not claim that a design is safe, safety-rated, or validated without
+  evidence from the applicable hardware review and machine testing.
+- Treat tool offsets, beam offsets, soft limits, and clamp-clearance zones as
+  configuration that needs traceable verification before machining.
+
+## Firmware and HMI conventions
+
+- Prefer bounded, cooperative state machines. Do not use waits that prevent
+  motion monitoring, emergency-state handling, or Ethernet servicing.
+- Keep the ClearCore controller responsible for motion and interlocks. The HMI
+  requests actions and presents state; it does not directly sequence pin I/O.
+- Define a versioned command/status contract before coupling the Qt HMI and the
+  firmware. Keep the simulator conformant with the same contract.
+- Use named physical units in interfaces and configuration. Legacy constants
+  mix ClearCore counts and decimillimetres; do not silently reproduce that
+  ambiguity.
+- Keep machine-specific values out of source when practical. Store configuration
+  with its physical meaning, unit, valid range, and calibration procedure.
+
+## Documentation updates
+
+When an implementation or wiring change affects machine behavior, update the
+relevant document in `docs/` in the same change. Preserve open questions rather
+than filling them with assumptions.
