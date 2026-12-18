@@ -1,0 +1,366 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LPM · Front view and hole coordinates</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f1f4f4;color:#183244;font:16px/1.5 system-ui,sans-serif}
+main{max-width:1160px;margin:auto;padding:clamp(12px,3vw,40px)}
+h1{font-size:clamp(24px,3vw,34px);line-height:1.2;margin:.3em 0}
+p{margin:.6em 0}small,footer{color:#48606c;font-size:14px}small{font-weight:700;letter-spacing:.1em}
+section{margin:20px 0;background:white;border:1px solid #cfdadc;border-radius:16px;padding:clamp(12px,2vw,24px)}
+.scroll{overflow:auto}svg{display:block;width:100%;min-width:760px}
+svg text{font:15px system-ui,sans-serif;fill:#254455;text-anchor:middle;font-variant-numeric:tabular-nums}
+svg .label{font-weight:650;font-size:16px}svg .light{fill:#fff}
+.metrics{display:flex;flex-wrap:wrap;gap:10px 30px;justify-content:space-between}
+output{font-weight:700;font-variant-numeric:tabular-nums;color:#006960;display:block;font-size:1.45rem}
+label{font-weight:600}input{accent-color:#006960;width:100%;display:block;margin:14px 0}
+button{font:inherit;color:#124f59;background:#eff6f6;border:1px solid #b9ced1;padding:6px 13px;border-radius:8px;cursor:pointer}
+button:disabled{opacity:.5;cursor:default}button:hover:not(:disabled){background:#d8eeee}nav{display:flex;flex-wrap:wrap;gap:8px}
+.legend{display:flex;flex-wrap:wrap;gap:8px 26px;font-size:14px;margin-bottom:20px}
+i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px}
+.cuts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,350px),1fr));gap:16px;margin-top:20px}
+fieldset{min-width:0;border:1px solid #cfdadc;padding:12px 16px;border-radius:12px}
+legend{font-weight:700;padding:0 6px}
+.cutRow{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.cutRow svg{min-width:0;width:94px;height:54px}
+input[type=number]{display:inline-block;width:6em;font:inherit;font-weight:700;color:#006960;border:1px solid #b9ced1;border-radius:6px;padding:6px;margin:0;text-align:right}
+select{font:inherit;color:#124f59;background:#eff6f6;border:1px solid #b9ced1;border-radius:6px;padding:6px}
+.trim{display:flex;justify-content:space-between;font-size:14px;color:#48606c}
+.trim b{color:#006960}
+.cuts input[type=range]{margin:10px 0 2px}
+#edgeNote{font-size:14px;color:#854321;font-weight:600}
+header{display:flex;align-items:center;flex-wrap:wrap;gap:10px 16px;margin-bottom:10px}
+header input[type=range]{flex:1 1 200px;width:auto;min-width:140px}
+#lengthMm{width:7em}
+#lengthWarning,#handoff{color:#854321;font-weight:600}
+#lengthWarning:empty{display:none}
+.track{position:relative;margin:8px 10px 0 42px;display:grid;gap:4px}
+.lane{background:#edf2f3;position:relative;height:14px;border-radius:3px}
+.lane span{position:absolute;right:calc(100% + 10px);top:-3px;font-size:13px;font-weight:650}
+.lane i{position:absolute;height:100%;margin:0;background:#00766a;width:0;opacity:.45}
+.lane i.active{opacity:1}
+#cursor{position:absolute;top:-4px;bottom:-4px;width:2px;background:#183244;pointer-events:none}
+#position{margin:10px 0 14px 42px;width:calc(100% - 42px)}
+.buffer{display:flex;align-items:center;flex-wrap:wrap;gap:6px 16px;background:#f1f6f5;padding:10px 14px;border-radius:10px;margin-bottom:12px}
+.buffer input{flex:1 1 180px;margin:4px 0}
+.buffer output{display:inline-block;min-width:5em;font-size:1rem}
+#overlap{font-size:14px;flex-basis:100%}
+#coverage{font-size:14px;margin:8px 0 16px}
+footer{max-width:96ch}
+</style>
+<main>
+<small>LPM &nbsp; / &nbsp; GEOMETRY REVIEW &nbsp; · &nbsp; MM</small>
+<h1>Machine X and hole X</h1>
+<p>The stick enters from the left. Move its leading end to the right to bring larger hole coordinates over spindle 2.</p>
+<section>
+<header>
+<label for="material">Material</label>
+<select id="material">
+<option value="frame" data-height="61">Frame · 61 mm</option>
+<option value="mullion" data-height="52">Mullion · 52 mm</option>
+<option value="sash" data-height="52">Sash · 52 mm</option>
+<option value="doorSash" data-height="69">Door sash · 69 mm</option>
+</select>
+<span id="stroke"></span>
+</header>
+<header>
+<label for="lengthMm">Tip-to-tip length</label>
+<label><input id="lengthMm" type="number" min="330" max="2000" step="0.1" value="1000" aria-label="Tip-to-tip length in millimeters"> mm</label>
+<input id="lengthSlider" type="range" min="330" max="2000" step="0.1" value="1000" aria-label="Adjust length in millimeters">
+<nav aria-label="Example lengths"><button data-length="400">400 mm</button><button data-length="600">600 mm</button><button data-length="1000">1,000 mm</button></nav>
+</header>
+<nav aria-label="Cut presets"><button id="frame">45° both ends · long side down</button><button id="flip">Reverse both slopes</button><button id="reset">Square both ends</button></nav>
+<p id="lengthWarning" role="status"></p>
+<div class="metrics" aria-live="polite">
+<div>Trailing tip · machine X<output id="tail"></output></div>
+<div>At spindle 2 · hole X<output id="hole"></output><div id="edgeNote"></div></div>
+<div>Leading tip · machine X<output id="lead"></output></div>
+</div>
+<div class="scroll">
+<svg viewBox="0 0 1000 414" role="img" aria-label="Front view of a moving lineal with adjustable ends with four clamps above, four drives below, and three laser cross sections">
+<defs><clipPath id="window"><rect x="5" y="108" width="990" height="135"/></clipPath></defs>
+<g id="axis"></g>
+<path d="M500 79V305" stroke="#bf4058" stroke-width="2" stroke-dasharray="6 4"/>
+<g clip-path="url(#window)">
+<g id="stock">
+<clipPath id="outline"><polygon id="clipStock"/></clipPath>
+<polygon id="bodyStock" fill="#e0efec"/>
+<g clip-path="url(#outline)">
+<rect id="trailingBuffer" fill="#fce1b4"/>
+<rect id="leadingBuffer" fill="#fce1b4"/>
+<g id="ticks"></g>
+</g>
+<polygon id="borderStock" stroke="#48736e" stroke-width="2" fill="none"/>
+</g>
+</g>
+<g id="wheels"></g>
+<g id="beams"></g>
+<path d="M491 251L500 233L509 251V285H491Z" fill="#bf4058"/>
+<text class="label" x="500" y="322">Spindle 2</text>
+<text x="500" y="404">Machine X increases to the right →</text>
+</svg>
+</div>
+<div class="legend"><span><i style="background:#fce1b4"></i>Buffer at each end of the top face</span>
+<span><i style="background:#00766a"></i>Clamp center between the buffers</span>
+<span><i style="background:#5074a9"></i>Beam along Y</span></div>
+<div class="buffer">
+<label for="bufferSlider">Buffer per end &nbsp;<output id="bufferValue" for="bufferSlider"></output></label>
+<input type="range" id="bufferSlider" min="0" max="100" step="0.1" value="30">
+<button id="limitBuffer">Show handoff limit</button>
+<button id="resetBuffer">Reset to 30 mm</button>
+<div id="overlap" aria-live="polite"></div>
+</div>
+<label for="position">Leading tip position in mm</label> · Drag to follow the clamps
+<div class="track" aria-label="Clamp coverage over the full rightward pass">
+<div class="lane"><span>C1</span><i id="lane1"></i></div>
+<div class="lane"><span>C2</span><i id="lane2"></i></div>
+<div class="lane"><span>C3</span><i id="lane3"></i></div>
+<div class="lane"><span>C4</span><i id="lane4"></i></div>
+<div id="cursor"></div>
+</div>
+<input type="range" id="position" min="-440" max="1440" step="0.1" value="250">
+<div id="coverage"><b id="contact"></b> · <span id="span"></span> <span id="handoff"></span></div>
+<nav aria-label="Reference positions">
+<button data-beam="1">Leading cut at B1</button><button data-x="0">Spindle zero</button>
+<button data-beam="2">Leading cut at B2</button><button data-beam="3">Leading cut at B3</button><button data-x="250">250 mm hole</button>
+<button data-beam="4">Trailing cut at B2</button><button data-beam="5">Last drive</button>
+</nav>
+<div class="cuts">
+<fieldset>
+<legend>Trailing end · left</legend>
+<div class="cutRow">
+<svg viewBox="0 0 248 112" role="img" aria-label="Trailing cut preview">
+<polygon id="trailingShape" fill="#e0efec" stroke="#48736e" stroke-width="4"/>
+<path id="trailingFace" stroke="#00766a" stroke-width="9" stroke-linecap="round"/>
+</svg>
+<select id="trailingBase" aria-label="Trailing base cut">
+<option value="-45">−45° miter</option><option value="0" selected>Square</option><option value="45">+45° miter</option>
+</select>
+<label><input type="number" id="trailingAngle" min="-67.5" max="67.5" step="0.1" value="0" aria-label="Trailing angle from square in degrees"> °</label>
+</div>
+<input type="range" min="-22.5" max="22.5" step="0.1" value="0" id="trailingTrim" aria-label="Trailing adjustment from base cut in degrees">
+<div class="trim"><span>−22.5°</span><b id="trailingDelta"></b><span>+22.5°</span></div>
+</fieldset>
+<fieldset>
+<legend>Leading end · right</legend>
+<div class="cutRow">
+<svg viewBox="0 0 248 112" role="img" aria-label="Leading cut preview">
+<polygon id="leadingShape" fill="#e0efec" stroke="#48736e" stroke-width="4"/>
+<path id="leadingFace" stroke="#00766a" stroke-width="9" stroke-linecap="round"/>
+</svg>
+<select id="leadingBase" aria-label="Leading base cut">
+<option value="-45">−45° miter</option><option value="0" selected>Square</option><option value="45">+45° miter</option>
+</select>
+<label><input type="number" id="leadingAngle" min="-67.5" max="67.5" step="0.1" value="0" aria-label="Leading angle from square in degrees"> °</label>
+</div>
+<input type="range" min="-22.5" max="22.5" step="0.1" value="0" id="leadingTrim" aria-label="Leading adjustment from base cut in degrees">
+<div class="trim"><span>−22.5°</span><b id="leadingDelta"></b><span>+22.5°</span></div>
+</fieldset>
+</div>
+<p>Choose a base cut and adjust it, or enter the total angle from square. A square end is 0° (a 90° saw cut). Positive angles put the top of either cut farther right.</p>
+
+</section>
+<footer>
+<p><b>Illustration only.</b> The length control spans 330–2,000 mm. Changing length holds the leading tip fixed where possible. Hole X starts at the furthest leading tip. Beam shortcuts use the cut at each beam height, rounded to 0.1 mm. The amber bands extend equally inward from each end of the top face. Each green bar shows where the clamp center clears both buffers. The vertical line shows the current position. The handoff limit is the largest equal buffer that leaves no gap between neighboring green bars. At that limit the narrowest handoff has zero overlap distance. This drawing omits valve movement time. The firmware also accounts for valve timing, feed speed, wheel footprint and profile-specific clearances. Wheel colors illustrate distance only. They do not indicate valve commands or permission to drill.</p>
+<p>Wheel X positions and beam X/Z coordinates use the provisional front view. The drawing assumes a flat top at the selected height and a roller surface at machine Z = 8 mm. The 64 mm clamp wheels move from an estimated 75 mm above the rollers down to the stock, with 25 mm available travel. Drive wheel sizes are schematic. C1–C4 are clamps and D1–D4 are drive wheels, numbered left to right. D1–D4 are drawn below for clarity. They drive the back face against compliant front idlers. Separate free rollers spaced 127 mm (5 inches) on center support the bottom and extend beyond both ends of the machine.</p>
+</footer>
+</main>
+<script>
+const el=id=>document.getElementById(id);
+const add=(parent,tag,attrs,content)=>{
+  const item=document.createElementNS('http://www.w3.org/2000/svg',tag);
+  Object.entries(attrs).forEach(([name,val])=>item.setAttribute(name,val));
+  if(content!==undefined)item.textContent=content;
+  el(parent).appendChild(item);
+  return item;
+};
+const label=(parent,x,y,str,cls='')=>add(parent,'text',{x,y,class:cls},str);
+const signed=x=>x>0?'+'+x:String(x).replace('-','−');
+for(let x=-400;x<=400;x+=100){
+  add('axis','path',{d:'M'+(500+x)+' 80v277',stroke:'#dbe4e6','stroke-dasharray':'3 5'});
+  label('axis',500+x,373,signed(x));
+}
+const bedZ=8, bedY=240-bedZ;
+const wheelRadius=32, raisedHeight=75, strokeMm=25;
+const material=el('material');
+const profileHeight=()=>Number(material.selectedOptions[0].dataset.height);
+let lengthMm=Number(el('lengthMm').value);
+function drawScale(){
+  el('ticks').replaceChildren();
+  for(let d=0;d<lengthMm;d+=100){
+    add('ticks','path',{d:'M'+(-d)+' 232v-4',stroke:'#38675e'});
+    if(d>0 && d<lengthMm-20) label('ticks',-d,226,d);
+  }
+}
+const clamps=[-265,-75,55,245], drives=[-385,-131,123,376];
+const maxSpacing=Math.max(...clamps.slice(1).map((x,i)=>x-clamps[i]));
+const wheels=clamps.map((x,i)=>{
+  label('wheels',x+500,30,'C'+(i+1)+'  ·  '+signed(x),'label');
+  add('wheels','path',{d:'M'+(500+x)+' 43v70',stroke:'#acbec5','stroke-width':4});
+  return add('wheels','circle',{cx:500+x,r:wheelRadius});
+});
+drives.forEach((x,i)=>{
+  add('wheels','circle',{cx:500+x,cy:265,r:31,fill:'#254455'});
+  label('wheels',500+x,270,'D'+(i+1),'light');
+  label('wheels',500+x,321,signed(x),'label');
+});
+[[1,-308,43,143,90],[2,37,57,643,80],[3,37,32,665,128]].forEach(([id,x,z,tx,ty])=>{
+  const cx=500+x,cy=240-z;
+  add('beams','path',{d:'M'+cx+' '+cy+'L'+tx+' '+(ty+6),stroke:'#5074a9',fill:'none'});
+  add('beams','circle',{cx,cy,r:6,fill:'#5074a9',stroke:'white','stroke-width':2});
+  label('beams',tx,ty,'B'+id+' ('+signed(x)+', '+z+')');
+});
+// Local X runs from the trailing tip at -lengthMm to the leading tip at 0.
+// SVG Y = 240 - Z. Both slopes use the same signed machine convention.
+function edge(key){
+  const angle=Number(el(key+'Base').value)+Number(el(key+'Trim').value);
+  // Remove trigonometric roundoff at exact buffer boundaries such as 45°.
+  const height=profileHeight();
+  const dx=Number((height*Math.tan(angle*Math.PI/180)).toFixed(9));
+  const left=key==='trailing';
+  const bottom=left ? -lengthMm-Math.min(dx,0) : -Math.max(dx,0);
+  const top=bottom+dx;
+  const at=z=>bottom+dx*(z-bedZ)/height;
+  const offset=left ? lengthMm+8 : 240;
+  const other=left ? 240 : 8;
+  const topY=95-height;
+  const face=(offset+top)+','+topY+' '+(offset+bottom)+',95';
+  el(key+'Shape').setAttribute('points',other+','+topY+' '+face+' '+other+',95');
+  el(key+'Face').setAttribute('d','M'+face);
+  return {top,bottom,at};
+}
+function render(){
+  const x=Number(el('position').value);
+  const a=edge('trailing'), b=edge('leading');
+  const bufferMm=Number(el('bufferSlider').value);
+  el('bufferValue').textContent=bufferMm.toFixed(1)+' mm';
+  const height=profileHeight();
+  const topY=bedY-height;
+  const drop=raisedHeight-height;
+  el('stroke').textContent='Clamp travel to contact ≈ '+drop+' mm of '+strokeMm+' mm · '+(strokeMm-drop)+' mm remaining';
+  for(const id of ['trailingBuffer','leadingBuffer']){
+    el(id).setAttribute('width',bufferMm);
+    el(id).setAttribute('height',height);
+    el(id).setAttribute('y',topY);
+  }
+  const topLength=b.top-a.top;
+  const valid=topLength>0 && b.bottom>a.bottom;
+  el('lengthWarning').textContent=!valid ? 'These cuts intersect. Increase length or reduce the angles.' :
+    material.value==='frame' && lengthMm<400 ? 'Below the 400 mm frame minimum.' : '';
+  el('stock').setAttribute('visibility',valid?'visible':'hidden');
+  const points=a.top+','+topY+' '+b.top+','+topY+' '+b.bottom+','+bedY+' '+a.bottom+','+bedY;
+  for(const id of ['clipStock','bodyStock','borderStock']) el(id).setAttribute('points',points);
+  el('trailingBuffer').setAttribute('x',a.top);
+  el('leadingBuffer').setAttribute('x',b.top-bufferMm);
+  el('stock').setAttribute('transform','translate('+(500+x)+' 0)');
+  el('lead').textContent=signed(x)+' mm';
+  el('tail').textContent=signed(Number((x-lengthMm).toFixed(1)))+' mm';
+  const overTip=valid && x>=0 && x<=lengthMm;
+  el('hole').textContent=overTip ? x+' mm' : 'No stock';
+  el('edgeNote').textContent=overTip && (-x<a.bottom || -x>b.bottom) ? 'Cut clears the underside' : '';
+  const travel=lengthMm+880; // leading X from −440 to length + 440
+  const usable=valid ? Math.max(0,topLength-2*bufferMm) : 0;
+  // Round the equal-buffer limit down to the last reachable slider step.
+  const limit=Math.floor((topLength-maxSpacing)*5+1e-8)/10;
+  const margin=Number((usable-maxSpacing).toFixed(8));
+  const jump=el('limitBuffer');
+  jump.disabled=!valid || limit<0 || limit>Number(el('bufferSlider').max);
+  jump.value=limit;
+  const distance=mm=>mm<0.05 ? '<0.1 mm' : Number(mm.toFixed(1))+' mm';
+  el('overlap').textContent=!valid ? '' : limit<0 ? 'Even a zero buffer leaves a gap between clamps.' :
+    (margin===0 ? 'Coverage just meets with zero overlap.' :
+     margin>0 ? 'Minimum overlap '+distance(margin)+'.' :
+     usable>0 ? 'Largest gap '+distance(-margin)+'.' : 'No coverage.')+
+    ' Largest buffer without gaps in 0.1 mm steps is '+limit+' mm per end.';
+  const active=[];
+  el('cursor').style.left=100*(x+440)/travel+'%';
+  wheels.forEach((wheel,i)=>{
+    const start=clamps[i]-b.top+bufferMm;
+    const covered=usable>0 && x>=start-1e-9 && x<=start+usable+1e-9;
+    if(covered) active.push('C'+(i+1));
+    wheel.setAttribute('fill',covered?'#00766a':'#91a4ae');
+    wheel.setAttribute('cy',bedY-wheelRadius-(covered?height:raisedHeight));
+    const lane=el('lane'+(i+1));
+    lane.style.left=100*(start+440)/travel+'%';
+    lane.style.width=100*usable/travel+'%';
+    lane.classList.toggle('active',covered);
+  });
+  el('contact').textContent=active.length ? 'Over usable stock: '+active.join(', ') : 'No clamp over usable stock';
+  el('span').textContent=valid ? 'Top face '+Number(topLength.toFixed(1))+' mm.' : 'No valid top face.';
+  const gaps=[];
+  for(let i=1;i<clamps.length;i++){
+    const gap=clamps[i]-clamps[i-1]-usable;
+    if(gap>1e-9) gaps.push('C'+i+'–C'+(i+1)+' ('+distance(gap)+')');
+  }
+  el('handoff').textContent=!valid ? '' : !usable ? 'No room between the two buffers.' :
+    gaps.length ? 'Coverage gaps between '+gaps.join(' and ')+'.' : '';
+}
+function setLength(mm){
+  lengthMm=mm;
+  el('lengthSlider').value=mm;
+  el('position').max=Number((mm+440).toFixed(1));
+  if(Number(el('position').value)>mm+440) el('position').value=el('position').max;
+  drawScale();
+  render();
+}
+const lengthInput=el('lengthMm');
+lengthInput.oninput=()=>{
+  if(lengthInput.value && lengthInput.validity.valid) setLength(Number(lengthInput.value));
+};
+lengthInput.onchange=()=>{lengthInput.value=lengthMm};
+el('lengthSlider').oninput=()=>{
+  lengthInput.value=el('lengthSlider').value;
+  setLength(Number(lengthInput.value));
+};
+document.querySelectorAll('[data-length]').forEach(button=>button.onclick=()=>{
+  lengthInput.value=button.dataset.length;
+  setLength(Number(lengthInput.value));
+});
+el('frame').onclick=()=>{
+  setCut('trailing',45,0);
+  setCut('leading',-45,0);
+};
+function setCut(key,base,trim,editing=false){
+  el(key+'Base').value=base;
+  el(key+'Trim').value=trim.toFixed(1);
+  el(key+'Delta').textContent='Adjustment '+signed(Number(trim.toFixed(1)))+'°';
+  if(!editing) el(key+'Angle').value=Number((base+trim).toFixed(1));
+  render();
+}
+const ends=['trailing','leading'];
+for(const key of ends){
+  const base=el(key+'Base'), trim=el(key+'Trim'), angle=el(key+'Angle');
+  base.onchange=()=>setCut(key,Number(base.value),0);
+  trim.oninput=()=>setCut(key,Number(base.value),Number(trim.value));
+  angle.oninput=()=>{
+    if(!angle.value || !angle.validity.valid) return;
+    const total=Number(angle.value);
+    const center=total>22.5 ? 45 : total< -22.5 ? -45 : 0;
+    setCut(key,center,total-center,true);
+  };
+  angle.onchange=()=>setCut(key,Number(base.value),Number(trim.value));
+  setCut(key,0,0);
+}
+el('reset').onclick=()=>ends.forEach(key=>setCut(key,0,0));
+el('flip').onclick=()=>ends.forEach(key=>setCut(key,-Number(el(key+'Base').value),-Number(el(key+'Trim').value)));
+material.onchange=render;
+el('bufferSlider').oninput=render;
+el('limitBuffer').onclick=()=>{
+  el('bufferSlider').value=el('limitBuffer').value;
+  render();
+};
+el('resetBuffer').onclick=()=>{
+  el('bufferSlider').value=30;
+  render();
+};
+el('position').addEventListener('input',render);
+document.querySelectorAll('[data-x],[data-beam]').forEach(button=>button.onclick=()=>{
+  const a=edge('trailing'), b=edge('leading');
+  const targets=[0,-308-b.at(43),37-b.at(57),37-b.at(32),37-a.at(57),lengthMm+376];
+  el('position').value=button.dataset.x ?? targets[button.dataset.beam].toFixed(1);
+  render();
+});
+setLength(lengthMm);
+</script>
+</html>

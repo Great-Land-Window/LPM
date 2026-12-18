@@ -1,0 +1,262 @@
+#pragma once
+
+// Legacy blocking homing routines; not yet suitable for unattended operation.
+void homeStick() {
+	unclamp();                            // make sure all clamps are raised
+	if (beam1() || beam2() || beam3()) {  // stick is present, reverse
+		while (beam1() || beam2() || beam3()) { Xaxis.MoveVelocity(-1000 * 8); }
+	}
+	delay(200);  // lets stick retreat
+	Xaxis.MoveStopAbrupt();
+	while (!beam1()) { Xaxis.MoveVelocity(1000 * 8); }
+	int firstBeam = Xaxis.PositionRefCommanded();
+	while ((Xaxis.PositionRefCommanded() - firstBeam) < beam1Offset) {}
+	clamp(2, 1);
+	Xaxis.MoveVelocity(1000);  // slow down
+	// now do more precise homing with the third beam
+	while (!beam3()) {}
+	Xaxis.MoveStopAbrupt();
+	XMoveDistance(-30);
+	delay(500);
+	while (!beam3()) { Xaxis.MoveVelocity(10); }
+	Xaxis.MoveStopAbrupt();
+	// delay(1000); // this does nothing since the potition counter won't be changing
+	Xaxis.PositionRefSet(SASH_OFFSET);  // update internal position counter
+	// XMoveAbsolutePosition(0);
+	// delay(5000);
+
+	// if (digitalRead(beam2Pin)) {
+	// 	while (digitalRead(beam2Pin)) { // TODO: make use of InputRisen() or fallen
+	// 		Xaxis.MoveVelocity(-1000*8);
+	// 	}
+	// }
+	// delay(50); // lets stick retreat
+	// while (!digitalRead(beam2Pin)) {
+	// 	Xaxis.MoveVelocity(1000*8);
+	// }
+	// Xaxis.MoveStopAbrupt();
+	// // digitalWrite(clamp2Pin, HIGH);
+	// delay(200);
+	// Xaxis.AccelMax(1000*8);  // temporarily bump down for homing... why??
+	// XMoveDistance(-50);
+	// delay(200);
+	// while (!digitalRead(beam2Pin)) {
+	// 	Xaxis.MoveVelocity(20);
+	// }
+	// Xaxis.MoveStopAbrupt();
+	// delay(1000);
+	// // read current StepGenerator postition (internal to ClearCore)
+	// // Xaxis.PositionRefCommanded();
+	// // XMoveDistance(LASER1_OFFSET);
+	// // XMoveDistance(SASH_OFFSET); // in counts
+	// // Xaxis.PositionRefSet(0);    // zero internal position counter
+	// Xaxis.PositionRefSet(-1*SASH_OFFSET);    // update internal position counter
+	// Xaxis.AccelMax(xAccelLim);  // return this to original value
+}
+
+void revHomeStick() {
+	XMoveAbsolutePosition(2000);  // 200mm, should be past laser
+	clamp(3, 1);
+	delay(200);
+	clamp(2, 0);
+	if (beam1()) { // fast traverse
+		Xaxis.MoveVelocity(2000 * 8);
+		while (beam1()) { delay(1); }
+		int firstBeam = Xaxis.PositionRefCommanded(); // where end of stick just passed beam1
+		while (abs(Xaxis.PositionRefCommanded() - firstBeam) < (beam1OffsetRev - 2000)) { delay(1); }
+		Xaxis.MoveVelocity(2000);  // slow down
+	}
+	Serial.print("beam2 (1): "); // expected value is in parentheses
+	Serial.println(beam2());
+	// now do more precise homing with beam 2
+	if (beam2()) { // what if not?
+		Serial.println("beam 2 broken, so moving forward till it's not");
+		Xaxis.MoveVelocity(2000);  // slow down
+		while (beam2()) { delay(1); }
+	}
+	else { // retreat until beam2 is broken
+	Serial.println("retreating");
+		Xaxis.MoveVelocity(-2000);
+		while (!beam2()) { delay(1); }
+		delay(500);
+		Xaxis.MoveVelocity(2000);
+		while (beam2()) { delay(1); }
+	}
+	// Xaxis.MoveVelocity(0);
+	Serial.print("beam2 (0): ");
+	Serial.println(beam2());
+	Xaxis.MoveStopAbrupt(); // stop when beam is not broken
+	Serial.println("stopped");
+	delay(500);
+	Xaxis.MoveVelocity(-100);
+	while (!beam2()) { delay(1); }
+	delay(50);
+	Xaxis.MoveStopAbrupt();
+	// XMoveDistance(-150); // no idea why we have to go back so much farther on revhome
+	Serial.print("beam2 (1): ");
+	Serial.println(beam2());
+	Serial.println("moved back until beam was broken??");
+	delay(500);
+	Serial.println("creeping forward");
+	Xaxis.MoveVelocity(20);
+	Serial.print("beam2 (1): ");
+	Serial.println(beam2());
+	while (beam2()) { delay(1); }
+	Xaxis.MoveStopAbrupt();
+	Serial.print("beam2 (0): ");
+	Serial.println(beam2());
+	Serial.println("setting rev_offset");
+	// delay(1000); // this does nothing
+	Xaxis.PositionRefSet(REV_SASH_OFFSET);  // update internal position counter
+	// XMoveAbsolutePosition(0);
+	// delay(5000);
+
+	// while (digitalRead(beam2Pin)) {
+	// 	Xaxis.MoveVelocity(1000*8);
+	// }
+	// Xaxis.MoveStopAbrupt();
+	// delay(200);
+	// Xaxis.AccelMax(1000*8);  // temporarily bump down for homing
+	// XMoveDistance(-50);
+	// delay(200);
+	// while (digitalRead(beam2Pin)) {
+	// 	Xaxis.MoveVelocity(20);
+	// }
+	// Xaxis.MoveStopAbrupt();
+	// delay(1000);
+	// // read current StepGenerator postition (internal to ClearCore)
+	// // Xaxis.PositionRefCommanded();
+	// // XMoveDistance(LASER1_OFFSET);
+	// Xaxis.PositionRefSet(-1*REV_SASH_OFFSET);    // set internal position counter
+	// Xaxis.AccelMax(xAccelLim);  // return this to original value
+}
+
+
+void setupMotors() {
+	// Sets the input clocking rate. This normal rate is ideal for ClearPath
+	// step and direction applications.
+	MotorMgr.MotorInputClocking(MotorManager::CLOCK_RATE_NORMAL);
+	// Sets all motor connectors into step and direction mode.
+	MotorMgr.MotorModeSet(MotorManager::MOTOR_ALL, Connector::CPM_MODE_STEP_AND_DIR);
+	// Set the motor's HLFB mode to bipolar PWM
+	Xaxis.HlfbMode(MotorDriver::HLFB_MODE_HAS_BIPOLAR_PWM);
+	Yaxis.HlfbMode(MotorDriver::HLFB_MODE_HAS_BIPOLAR_PWM);
+	Zaxis.HlfbMode(MotorDriver::HLFB_MODE_HAS_BIPOLAR_PWM);
+	// Set the HFLB carrier frequency to 482 Hz
+	Xaxis.HlfbCarrier(MotorDriver::HLFB_CARRIER_482_HZ);
+	Yaxis.HlfbCarrier(MotorDriver::HLFB_CARRIER_482_HZ);
+	Zaxis.HlfbCarrier(MotorDriver::HLFB_CARRIER_482_HZ);
+	// Sets the maximum velocity for each move
+	Xaxis.VelMax(xVelLim);
+	Yaxis.VelMax(yVelLim);
+	Zaxis.VelMax(zVelLim);
+	// Set the maximum acceleration for each move
+	Xaxis.AccelMax(xAccelLim);
+	Yaxis.AccelMax(yAccelLim);
+	Zaxis.AccelMax(zAccelLim);
+	// Set reasonable values for E-stop deceleration (whichever is higher will apply)
+	Xaxis.EStopDecelMax(10000 * 8);
+	Yaxis.EStopDecelMax(1000000);
+	Zaxis.EStopDecelMax(1000000);
+	// reverse default direction on all axes
+	Xaxis.PolarityInvertSDDirection(true);
+	Yaxis.PolarityInvertSDDirection(true);
+	Zaxis.PolarityInvertSDDirection(true);
+
+	// home Z axis first so bit can't crash
+	homeZ();
+	// home Y axis last
+	homeY();
+	delay(1000);
+	// now move to "real" homes
+	YMoveDistance(Y_HOME_OFFSET);                // positive direction, blocking
+	Yaxis.PositionRefSet(0);                     // zero internal position counter at home position
+	ZMoveDistance(Z_HOME_OFFSET - TOOL_OFFSET);  // moves up
+	Zaxis.PositionRefSet(0);                     // zero internal position counter at home position
+	ZMoveAbsolutePosition(Z_PARK);               // down a little bit to elimate bit scratching on stick
+	// enable X axis
+	enableX();
+}
+void enableX() {
+	Xaxis.EnableRequest(true);
+	Serial.println("X-axis enabled");
+	// Waits for HLFB to assert
+	Serial.println("Waiting for HLFB...");
+	while (Xaxis.HlfbState() != MotorDriver::HLFB_ASSERTED && !Xaxis.StatusReg().bit.AlertsPresent) {
+		// continue;
+		delay(20);
+	}
+	// Check if motor alert occurred during enabling
+	// Clear alert if configured to do so
+	if (Xaxis.StatusReg().bit.AlertsPresent) {
+		Serial.println("Motor alert detected.");
+		PrintAlerts();
+		if (HANDLE_ALERTS) {
+			HandleAlertsX();
+		} else {
+			Serial.println("Enable automatic alert handling by setting HANDLE_ALERTS to 1.");
+		}
+		Serial.println("Enabling may not have completed as expected. Proceed with caution.");
+		Serial.println();
+	} else {
+		Serial.println("X-axis ready");
+	}
+}
+void homeY() {
+	// Enables the motor; homing will begin automatically if enabled
+	Yaxis.EnableRequest(true);
+	Serial.println("Y-axis enabled");
+	// Waits for HLFB to assert (waits for homing to complete if applicable)
+	Serial.print("Waiting for HLFB");
+	while (Yaxis.HlfbState() != MotorDriver::HLFB_ASSERTED && !Yaxis.StatusReg().bit.AlertsPresent) {
+		// continue;
+		delay(100);
+		Serial.print(".");
+	}
+	Serial.println();
+	// Check if motor alert occurred during enabling
+	// Clear alert if configured to do so
+	if (Yaxis.StatusReg().bit.AlertsPresent) {
+		Serial.println("Motor alert detected.");
+		PrintAlerts();
+		if (HANDLE_ALERTS) {
+			HandleAlertsZ();
+		} else {
+			Serial.println("Enable automatic alert handling by setting HANDLE_ALERTS to 1.");
+		}
+		Serial.println("Enabling may not have completed as expected. Proceed with caution.");
+		Serial.println();
+	} else {
+		Serial.println("Y-axis ready");
+	}
+}
+void homeZ() {
+	// Enables the motor; homing will begin automatically if enabled
+	Zaxis.EnableRequest(true);
+	Serial.println("Z-axis enabled");
+	// Waits for HLFB to assert (waits for homing to complete if applicable)
+	Serial.print("Waiting for HLFB");
+	while (Zaxis.HlfbState() != MotorDriver::HLFB_ASSERTED && !Zaxis.StatusReg().bit.AlertsPresent) {
+		// continue; // ??
+		delay(100);
+		Serial.print(".");
+	}
+	Serial.println();
+	// Check if motor alert occurred during enabling
+	// Clear alert if configured to do so
+	if (Zaxis.StatusReg().bit.AlertsPresent) {
+		Serial.println("Motor alert detected.");
+		PrintAlerts();
+		if (HANDLE_ALERTS) {
+			HandleAlertsY();
+		} else {
+			Serial.println("Enable automatic alert handling by setting HANDLE_ALERTS to 1.");
+		}
+		Serial.println("Enabling may not have completed as expected. Proceed with caution.");
+		Serial.println();
+	} else {
+		Serial.println("Z-axis ready");
+	}
+}
+
+

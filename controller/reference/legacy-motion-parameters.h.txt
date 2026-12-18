@@ -1,0 +1,10 @@
+#pragma once
+
+// Historical motion limits retained for reference; the active runtime uses
+// explicitly supplied, verified RuntimeConfig values instead.
+int xVelLim = 3000 * 8;     // pulses per second
+int xAccelLim = 10000 * 8;  // pulses per second squared
+int yVelLim = 15000;
+int yAccelLim = 1000000;
+int zVelLim = 15000;
+int zAccelLim = 1000000;

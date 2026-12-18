@@ -4,19 +4,33 @@ LPM is a planned replacement controller for a lineal processing machine. The
 machine moves a lineal through driven wheels on the X axis, positions a shared
 Y/Z gantry, and uses three spindles to drill or machine the lineal.
 
-This repository currently contains design documentation. It does **not** yet
-contain replacement firmware, an HMI, or a validated machine-safety design.
-The legacy ClearCore sketch is a behavioral reference, not an implementation
-to copy unchanged.
+This repository contains early ClearCore firmware and design documentation for
+the replacement controller. The active sketch uses tick-driven operations and
+is not validated for machine use. The HMI and simulator are not implemented yet.
+
+Use **millimeters (mm)** for drawings, jobs, configuration, operator displays
+and external commands and status. Firmware represents linear dimensions in
+integer **micrometers (µm)**. See the [unit convention](docs/requirements.md#linear-units).
+
+## USB diagnostics on Windows
+
+Open [controller/LPM_Passive/LPM_Passive.ino](controller/LPM_Passive/LPM_Passive.ino)
+in Arduino IDE with the Teknic ClearCore board package. Keep its folder intact.
+No source edits or build flags are needed. The separate LPM sketch defaults to
+the machine build and energizes laser outputs. Review the
+[bench setup and commands](controller/README.md#usb-bench-console) before use.
+Set Serial Monitor to 115200 baud and Newline, then send `help` and `status`.
 
 ## Documentation
 
 - [Working rules for contributors](AGENTS.md)
 - [Legacy sketch review](docs/legacy-review.md)
 - [Known hardware](docs/hardware.md)
+- [Interactive front view and hole coordinates](docs/lineal-layout.html)
 - [Requirements and open decisions](docs/requirements.md)
 - [Proposed architecture](docs/architecture.md)
 - [Safety baseline and limits](docs/safety.md)
+- [Controller firmware and build instructions](controller/README.md)
 
 ## Current direction
 

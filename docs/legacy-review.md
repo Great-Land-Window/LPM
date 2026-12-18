@@ -6,6 +6,15 @@ This review covers [LPM_production.ino](https://github.com/Great-Land-Window/LPM
 from the LPM-legacy repository. It records observed behavior for a replacement
 design; it does not validate the sketch or the machine wiring.
 
+The legacy production sketch was reviewed at commit
+`ff37bdc3756dedce1031efbd90180675aa755905`. An archived structural split is
+kept under `controller/reference/`; the active runtime has since been refactored
+into separate nonblocking operations.
+The same legacy repository also contains an earlier modular experiment
+(`LPM.ino`, `LPM_board.*`, `LPM_motion.*`, `LPM_machine.*`, and
+configuration files). Its pin mapping, tuning, and low-pressure bypass differ
+from the production sketch and are not adopted as the installed machine baseline.
+
 ## What the sketch does
 
 The sketch targets a Teknic ClearCore with three motor connectors:
@@ -66,6 +75,19 @@ does not stop when the discovered board count is unexpected.
 - **Production workflow:** Hole locations and tool selection are hard-coded.
   The replacement must accept validated job data and make tool/clamp decisions
   explicit.
+
+## Converting historical dimensions
+
+Check the original call site. Legacy absolute X/Y/Z position functions multiply
+decimillimeters by counts per decimillimeter. Relative moves take counts
+directly. Multiply a decimillimeter distance by 100 for firmware µm, and
+multiply counts per decimillimeter by 10 for counts/mm.
+
+The provisional legacy scales are 26.7346886 counts/mm on X and 160 counts/mm
+on Y and Z. For example, the legacy absolute park target `Z_PARK = -50`
+means −5.0 mm, or −5000 µm, giving −800 Z counts. In contrast, the legacy
+`Z_HOME_OFFSET` of 11219 is already in counts. These examples document
+historical arithmetic only. Verify the installed axis scales before use.
 
 ## Keep as behavioral evidence
 

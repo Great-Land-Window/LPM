@@ -37,9 +37,9 @@ or safety.
   requests actions and presents state; it does not directly sequence pin I/O.
 - Define a versioned command/status contract before coupling the Qt HMI and the
   firmware. Keep the simulator conformant with the same contract.
-- Use named physical units in interfaces and configuration. Legacy constants
-  mix ClearCore counts and decimillimetres; do not silently reproduce that
-  ambiguity.
+- Follow [linear units](docs/requirements.md#linear-units). Use mm externally
+  and integer µm for firmware geometry. Label fields with units. Keep motor
+  counts in the driver layer and check each legacy value before converting.
 - Keep machine-specific values out of source when practical. Store configuration
   with its physical meaning, unit, valid range, and calibration procedure.
 

@@ -1,0 +1,102 @@
+#pragma once
+#include <stdint.h>
+
+enum class StartupAxis : uint8_t { X, Y, Z };
+enum class StartupMove : uint8_t { Running, Complete, Failed };
+enum class StartupResult : uint8_t { Idle, Running, Complete, Rejected, Fault, TimedOut, Cancelled };
+
+struct StartupConfig {
+    int32_t yHomeOffsetUm;
+    int32_t zHomeOffsetUm;
+    int32_t zParkUm;
+    uint32_t phaseTimeoutMs;
+};
+
+// The adapter implements safeOutputs(), hubPower(), estopActive(), fault(),
+// configureAxes(), enable(axis), ready(axis), relativeUm(), absoluteUm(),
+// moveStatus(), setReferenceUm(), and stop(). Motor-internal homing is assumed.
+template <typename Hardware>
+class StartupTask {
+public:
+    explicit StartupTask(Hardware &hardware) : h_(hardware) {}
+    bool start(const StartupConfig &config, uint32_t now) {
+        if (result_ == StartupResult::Running || config.phaseTimeoutMs <= 2000 ||
+            config.phaseTimeoutMs >= 0x80000000UL) return false;
+        cfg_ = config;
+        h_.safeOutputs(); h_.hubPower(false);
+        phase_ = Phase::HubOff; entered_ = now;
+        result_ = StartupResult::Running;
+        return true;
+    }
+    StartupResult tick(uint32_t now) {
+        if (result_ != StartupResult::Running) return result_;
+        if (h_.estopActive() || h_.fault()) return fail(StartupResult::Fault);
+        if (static_cast<uint32_t>(now - entered_) >= cfg_.phaseTimeoutMs)
+            return fail(StartupResult::TimedOut);
+        switch (phase_) {
+        case Phase::HubOff:
+            if (elapsed(now, 2000)) { h_.hubPower(true); set(Phase::PowerUp, now); }
+            break;
+        case Phase::PowerUp:
+            if (elapsed(now, 2000)) {
+                if (!h_.configureAxes() || !h_.enable(StartupAxis::Z)) return fail(StartupResult::Fault);
+                set(Phase::WaitZ, now);
+            } break;
+        case Phase::WaitZ:
+            if (h_.ready(StartupAxis::Z)) {
+                if (!h_.enable(StartupAxis::Y)) return fail(StartupResult::Fault);
+                set(Phase::WaitY, now);
+            } break;
+        case Phase::WaitY:
+            if (h_.ready(StartupAxis::Y)) set(Phase::Settle, now);
+            break;
+        case Phase::Settle:
+            if (elapsed(now, 1000)) {
+                if (!h_.relativeUm(StartupAxis::Y, cfg_.yHomeOffsetUm)) return fail(StartupResult::Fault);
+                set(Phase::MoveY, now);
+            } break;
+        case Phase::MoveY: {
+            StartupMove s = h_.moveStatus(StartupAxis::Y);
+            if (s == StartupMove::Failed) return fail(StartupResult::Fault);
+            if (s == StartupMove::Complete) {
+                if (!h_.setReferenceUm(StartupAxis::Y, 0)) return fail(StartupResult::Fault);
+                if (!h_.relativeUm(StartupAxis::Z, cfg_.zHomeOffsetUm)) return fail(StartupResult::Fault);
+                set(Phase::MoveZ, now);
+            } break;
+        }
+        case Phase::MoveZ: {
+            StartupMove s = h_.moveStatus(StartupAxis::Z);
+            if (s == StartupMove::Failed) return fail(StartupResult::Fault);
+            if (s == StartupMove::Complete) {
+                if (!h_.setReferenceUm(StartupAxis::Z, 0)) return fail(StartupResult::Fault);
+                if (!h_.absoluteUm(StartupAxis::Z, cfg_.zParkUm)) return fail(StartupResult::Fault);
+                set(Phase::ParkZ, now);
+            } break;
+        }
+        case Phase::ParkZ: {
+            StartupMove s = h_.moveStatus(StartupAxis::Z);
+            if (s == StartupMove::Failed) return fail(StartupResult::Fault);
+            if (s == StartupMove::Complete) {
+                if (!h_.enable(StartupAxis::X)) return fail(StartupResult::Fault);
+                set(Phase::WaitX, now);
+            } break;
+        }
+        case Phase::WaitX:
+            if (h_.ready(StartupAxis::X)) result_ = StartupResult::Complete;
+            break;
+        }
+        return result_;
+    }
+    void cancel() { if (result_ == StartupResult::Running) fail(StartupResult::Cancelled); }
+    StartupResult result() const { return result_; }
+private:
+    enum class Phase : uint8_t { HubOff, PowerUp, WaitZ, WaitY, Settle, MoveY, MoveZ, ParkZ, WaitX };
+    void set(Phase phase, uint32_t now) { phase_ = phase; entered_ = now; }
+    bool elapsed(uint32_t now, uint32_t delay) const { return static_cast<uint32_t>(now - entered_) >= delay; }
+    StartupResult fail(StartupResult result) { h_.stop(); return result_ = result; }
+    Hardware &h_;
+    StartupConfig cfg_{};
+    StartupResult result_ = StartupResult::Idle;
+    Phase phase_ = Phase::HubOff;
+    uint32_t entered_ = 0;
+};

@@ -1,0 +1,37 @@
+// Historical machine geometry retained as a reference. The active runtime uses
+// explicitly supplied, verified RuntimeConfig values instead of these defaults.
+// Legacy units use 0.1 mm (decimillimetre) or counts as documented below.
+#define Z_STEPS_PER_DMM 16
+#define Y_STEPS_PER_DMM 16
+#define X_STEPS_PER_DMM 2.67346886         // 6400/(3*254*pi)	 fine tune this value for accuracy
+#define TOOL_OFFSET 250 * Z_STEPS_PER_DMM  // tip of tool to collet
+#define Z_HOME_OFFSET 11219                // in counts, from home to collet lined up with lower rollers
+#define Y_HOME_OFFSET 950                  // in counts, from home to edge of drive rollers
+#define LASER1_OFFSET 640                  // in counts
+// max travel for Y is 48,750 counts, Z is 17,185 counts
+#define Z_PARK -50            // DMM
+
+// SASH OFFSETS (everything in counts)
+#define beam1Offset 7000 // bumped up to allow for door sash
+#define beam1OffsetRev 9092
+// #define SASH_OFFSET 2513 // counts, laser broken to tip of sash
+// increasing absolute value of these will move holes closer to end of stick
+#define SASH_OFFSET 1950      // counts, tip of sash to beam 3. decreasing this moves the holes closer to tip
+#define REV_SASH_OFFSET -400  // counts, tip of sash to beam 2
+// laser 1 is first one, laser 2 is upper beam and laser 3 is lower beam
+// entering wheels to laser 1: 2765
+// laser 1 to tip at spindle center: 6806 (used to be 6837) (difference +31)
+
+
+// ~~~~~~~~~~~~ old values ~~~~~~~~~~~~
+// tip at spindle center to laser 3: 1872
+// laser 3 to laser 2: 641
+// clamp 2 can come down as soon as tip is past spindle
+// clamp 3 down as soon as tip is 3315 counts past spindle (right before third wheels grip)
+// other end of stick at laser 1 to spindle center: 9111
+// other end of stick at laser 1 to clamp 2 raising: 5623
+// other end of stick at spindle center to beam 2: -450
+// other end of stick at laser 1 to laser 2: 8704
+// clamp 3 needs to raise as soon as tip is past spindle
+// beam 2 to beam 3: 684
+// beam 3 to stick leaving wheels: 9202
