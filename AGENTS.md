@@ -48,3 +48,11 @@ or safety.
 When an implementation or wiring change affects machine behavior, update the
 relevant document in `docs/` in the same change. Preserve open questions rather
 than filling them with assumptions.
+
+## Agent commits
+
+For commits made by Codex in this project, use `GLW-bot` as both author and
+committer with `281790911+GLW-bot@users.noreply.github.com`. Pass the identity
+per command so the developer's own Git settings stay intact. Verify both
+identities before pushing. On this Mac, the `github-bot` SSH alias authenticates
+as `GLW-bot`. Preserve authorship of existing human commits.
