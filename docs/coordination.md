@@ -53,3 +53,22 @@ Git sync. No chat receives an automatic notification.
 Both Qt CTest targets and all 22 Python simulator tests passed. The host
 machine_api test passed with fake ClearCore drivers. check_v1.py validated
 114 snapshots and 245 replies. No firmware was flashed or hardware exercised.
+
+## Mast pulse handoff
+
+- [x] API and simulator implement [mast pulse patterns](ethernet-api.md#mast-pulse-patterns)
+  in `lpm_api/__init__.py` and `simulator/machine.py`. All 26 tests in
+  `simulator/tests` passed, including pulse replacement, timing, fault red
+  and TCP reconnect. Existing host checks validated 114 snapshots and 245
+  replies. Those checks do not yet exercise firmware pulses.
+- [ ] ClearCore development should extend `controller/LPM/api_request.h`,
+  `machine_control.h`, `runtime.h` and the status path in `machine_session.h`.
+  Preserve configuration checks and block reconfiguration during OFF phases.
+  ClearCore 1.7.1 exposes `CcioPin::OutputPulsesStop(true)` and
+  `OutputPulsesStart(onMs, offMs, count, false)`. Stop before replacing for
+  immediate restart. Avoid unrelated writes in `indicate()` and the repeated
+  red write in the runtime loop. Check legacy beep expiry cannot silence a
+  replacement pattern. Preserve fault priority.
+- [ ] Add fake CCIO coverage in `controller/tests/machine_api.cpp`. Verify
+  actual timing, buzzer duty limits, output mapping and CCIO loss/recovery
+  separately on hardware. No board was exercised for this extension.

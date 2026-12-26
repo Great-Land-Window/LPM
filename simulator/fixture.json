@@ -1,0 +1,21 @@
+{
+  "axes": {
+    "x": {"minMm": -1000, "maxMm": 10000, "speedMmPerSec": 1000},
+    "y": {"minMm": -150, "maxMm": 250, "speedMmPerSec": 150},
+    "z": {"minMm": -50, "maxMm": 150, "speedMmPerSec": 100}
+  },
+  "maxJogMmPerSec": 50,
+  "maxFeedMmPerSec": 50,
+  "clearanceMm": 0,
+  "pressurePsi": 92,
+  "minPressurePsi": 30,
+  "maxRpm": [12000, 24000, 24000],
+  "minimumMm": {"frame": 400, "sash": 330},
+  "allowedCutsDeg": [-45, 0, 45],
+  "maxLengthMm": 8000,
+  "stockLengthMm": 2000,
+  "loadingMmPerSec": 30,
+  "motionTimeoutMs": 120000,
+  "exitMarginMm": 400,
+  "spinUpMs": 250
+}
