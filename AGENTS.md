@@ -49,6 +49,14 @@ When an implementation or wiring change affects machine behavior, update the
 relevant document in `docs/` in the same change. Preserve open questions rather
 than filling them with assumptions.
 
+## Before starting development
+
+Check `git status` and recent commits with `git log`. Review relevant changes,
+including uncommitted work, before editing files. When earlier chat context
+disagrees with the current repository, use the repository as the source of
+truth for the current implementation. Preserve other contributors' work and
+flag conflicts with previously agreed design decisions.
+
 ## Agent commits
 
 For commits made by Codex in this project, use `GLW-bot` as both author and
