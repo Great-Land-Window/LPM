@@ -43,6 +43,13 @@ or safety.
 - Keep machine-specific values out of source when practical. Store configuration
   with its physical meaning, unit, valid range, and calibration procedure.
 
+## Cross-chat coordination
+
+For work spanning the HMI, API, simulator or ClearCore, read
+[docs/coordination.md](docs/coordination.md) before editing shared behavior.
+Update the relevant checklist, verification evidence and open questions when
+handing off work. Keep the detailed contract in docs/ethernet-api.md.
+
 ## Documentation updates
 
 When an implementation or wiring change affects machine behavior, update the
