@@ -403,3 +403,14 @@ machine_api test passed with fake ClearCore drivers. check_v1.py validated
   builds, 21 host programs, 379 snapshots and 453 replies passed.
 - [ ] Verify unsupported entry, seating, slip and reversal on hardware.
   Simulator owners should mirror the infeed exception on unmeasured stock.
+
+### Manual pneumatics handoff
+
+- [x] Qt Manual → Pneumatics, simulator and optional v1 pneumaticTest support.
+  Clamp 5–8 are future actuators. I/O-1 active HIGH confirmed by owner.
+- [x] Separate motion-disabled Ethernet test build. See [build and recovery](../hmi/README.md#pneumatic-output-testing).
+  Qt touchscreen, simulator, fake-pin controller tests and ClearCore compile
+  exercised locally. Preserve the mast-only and normal firmware defaults.
+- [ ] Verify B0–B7, I/O-1 and output release on the bench, including loss
+  of Ethernet, CCIO link failure and hardwired E-stop. Record results in the
+  pin checklist. No physical test or upload performed.

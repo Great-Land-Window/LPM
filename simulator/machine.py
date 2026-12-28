@@ -50,6 +50,7 @@ class Machine:
         self.commissioned = False
         self.stock_available = True
         self.beam_blocked = False
+        self.test_outputs = [False]*9
         self.preview_io = None
         self.bench = self.diagnostics = False
         self.diag_inputs = dict(pressureMv=4500, ccioCount=2, ccioLink=True,
@@ -149,6 +150,10 @@ class Machine:
             unknown = self.fault or self.estop
             snapshot["clampCommandedDown"] = [None]*4 if unknown else clamps
             snapshot["beamBlocked"] = [None]*3 if unknown or self.cmd == "startup" else beams
+        if not self.bench:
+            snapshot["pneumaticTest"] = self.test_outputs.copy()
+            if any(self.test_outputs):
+                snapshot["clampCommandedDown"] = snapshot["pneumaticTest"][:4]
         motion = self.lineal_motion()
         if motion:
             snapshot["linealMotion"] = motion
@@ -217,6 +222,7 @@ class Machine:
                     self.lamps[key] = value
 
     def trip(self, reason):
+        self.test_outputs = [False]*9
         self.transfer = None
         self.pulses.pop("red", None)
         self.fault = self.fault or reason
@@ -242,6 +248,7 @@ class Machine:
             self.out.append(self.status())
 
     def disconnect(self):
+        self.test_outputs = [False]*9
         self.transfer = None
         self.lost_job = self.load_id is not None
         self.rid = self.pause_id = self.cancel_id = None
@@ -286,6 +293,11 @@ class Machine:
 
     def tick(self, now):
         self.now = now
+        if any(self.test_outputs):
+            clear = self.beam_blocked or self.estop or self.fault or self.pressure <= self.cfg["minPressurePsi"]
+            if clear or now >= self.test_deadline:
+                self.test_outputs = [False]*9
+                self.out.append(self.status())
         if self.transfer and (now >= self.transfer.deadline or self.beam_blocked):
             self.transfer = None
         if self.paused:
@@ -386,7 +398,7 @@ class Machine:
         if cmd == "configStatus":
             self._send(rid, revision=self.revision, physicalRevision=self.physical_revision,
                        commissioned=self.commissioned,
-                       features=dict(continuousX=True, spindleTestJog=True, mastPulse=True, touchOff=True))
+                       features=dict(continuousX=True, spindleTestJog=True, mastPulse=True, pneumaticTest=True, touchOff=True))
             return
         revision = p["revision"]
         if cmd != "configAbort":
@@ -426,6 +438,26 @@ class Machine:
         if cmd == "getPosition":
             self._send(rid, **self._position())
             return
+        if cmd == "pneumaticTest":
+            output = p["output"]
+            if p["on"]:
+                require(not self.estop and not self.fault, "NOT_READY")
+                require(not (self.cmd or self.paused or self.tool or self.transfer), "BUSY")
+                require(not (self.tracking or self.load_id or self.beam_blocked), "LOADED")
+                require(self.pressure > self.cfg["minPressurePsi"], "LOW_PRESSURE")
+                self.test_deadline = self.now + 3
+            if output:
+                self.test_outputs[output-1] = p["on"]
+            elif not p["on"]:
+                self.test_outputs = [False]*9
+            self._send(rid)
+            if output or not p["on"]:
+                self.out.append(self.status())
+            return
+        if any(self.test_outputs) and cmd != "configStatus":
+            require(cmd in ("pause", "cancel"), "BUSY")
+            self.test_outputs = [False]*9
+            self.out.append(self.status())
         if cmd.startswith("config") and cmd != "configure":
             return self._configuration(cmd, rid, p)
         require(not self.transfer, "BUSY")

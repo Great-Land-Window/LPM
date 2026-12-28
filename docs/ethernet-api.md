@@ -991,6 +991,7 @@ are for readability. The server sends one line.
     "y": {"positionMm": 32.5, "torquePct": 0, "state": "holding"},
     "z": {"positionMm": 5, "torquePct": 0, "state": "holding"}
   },
+  "pneumaticTest": [false, false, false, false, false, false, false, false, false],
   "indicator": {"red": false, "yellow": false, "green": false, "buzzer": false}
 }
 ```
@@ -1052,3 +1053,31 @@ cancel/recovery motion, loading timeout, loss detection and authentication befor
 deployment. TCP disconnection detection alone has no guaranteed deadline.
 The simulator has no authentication, raw hardware commands, physical contact
 sensing, real clamp dynamics or safety function. See [safety](safety.md).
+
+### Optional manual pneumatic test (v1, provisional)
+
+Only peers advertising `configStatus.features.pneumaticTest=true` support this
+extension. Status `pneumaticTest` contains nine commanded test states in order
+(valves 1–8, dust air burst). Boolean means available, null means unavailable.
+These are test requests, never cylinder feedback or the production clamp state.
+The supply valve is outside this API.
+
+```ndjson
+{"v":1,"id":81,"cmd":"pneumaticTest","output":1,"on":true}
+{"v":1,"id":82,"cmd":"pneumaticTest","output":9,"on":true}
+{"v":1,"id":83,"cmd":"pneumaticTest","output":0,"on":false}
+```
+
+Set a single output explicitly. Output 0 with false clears all test outputs.
+Output 0 with true renews the three-second lease on existing ON states only.
+It can never activate an output. Return complete and immediate status on
+changes. The HMI renews while the test page has focus and requests all off
+on exit. Clear on timeout, disconnect, E-stop, fault or blocked beam. Require
+a fresh ON after recovery. Never restore automatically.
+
+The motion-disabled pneumatic bench build requires a healthy three-board
+CCIO link and clear, tested optics. It needs no configuration transfer or
+homing and does not evaluate calibrated pressure. The simulator also supports
+testing while unhomed. It blocks testing during motion, loading, spindle use,
+pause, transfer or low pressure and clears tests on pause, cancel or pressure
+loss. No motion, spindle start or configuration change is allowed during tests.

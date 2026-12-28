@@ -50,6 +50,9 @@ Station::Station(QString directory, MachineDraft *draft, QHostAddress host, quin
             bool expired=false;
             for (const auto &deadline: deadlines) expired |= deadline.hasExpired();
             if (expired) offline("Command timed out");
+            else if (airPageActive && live() && active && page==2 &&
+                     status["pneumaticTest"].toArray().contains(true) && !busy() && !pending.values().contains("airRenew"))
+                send("pneumaticTest",{{"output",0},{"on",true}});
         }
     });
     reload();
@@ -69,11 +72,11 @@ bool Station::live() const {
 }
 bool Station::busy() const {
     for (const auto &name:pending)
-        if (name!="getPosition" && name!="indicator") return true;
+        if (name!="getPosition" && name!="indicator" && name!="airRenew") return true;
     return !jog.isEmpty();
 }
 bool Station::idle() const {
-    return live() && !recovering && !status["ejectRequired"].toBool() && !hold && !busy() && status["state"]=="idle" && status["homed"].toBool()
+    return !status["pneumaticTest"].toArray().contains(true) && live() && !recovering && !status["ejectRequired"].toBool() && !hold && !busy() && status["state"]=="idle" && status["homed"].toBool()
         && !status["estop"].toBool() && status["fault"].isNull() && !status["recoveryRequired"].toBool();
 }
 bool Station::ready() const {
@@ -81,7 +84,7 @@ bool Station::ready() const {
         && status["loadId"].isNull() && status["activeTool"].isNull();
 }
 bool Station::editable() const {
-    return !recovering && !touch.active() && transfer.isEmpty() && cycle.isEmpty() && !hold && !busy() && (!live() || (status["loadId"].isNull()
+    return !status["pneumaticTest"].toArray().contains(true) && !recovering && !touch.active() && transfer.isEmpty() && cycle.isEmpty() && !hold && !busy() && (!live() || (status["loadId"].isNull()
         && status["activeTool"].isNull() && status["activeId"].isNull()));
 }
 
@@ -110,7 +113,7 @@ QVariantMap Station::view() const {
         {"physicalRevision",physicalRevision},{"configKnown",configKnown},{"commissioned",commissioned},
         {"canTransfer",canTransfer()},{"transfer",!transfer.isEmpty()},
         {"jogLimits",jogLimits()},{"features",features.toVariantMap()},
-        {"testJog",canTestJog()},{"controls",permitted},{"touch",touch.view()},
+        {"canTestAir",canTestAir()},{"testJog",canTestJog()},{"controls",permitted},{"touch",touch.view()},
         {"online",live()},{"s",data.toVariantMap()},{"pos",positions.toVariantMap()},
         {"message",message},{"error",error},{"reader",physical()?"Scanner disabled":reader.isOpen()?"USB serial":readerError.isEmpty()?"Sample scans":readerError},
         {"ready",ready()},{"idle",idle()},{"busy",busy()},{"editable",editable()},
@@ -184,12 +187,12 @@ void Station::serialData(QByteArray data) {
     }
 }
 void Station::setPage(int index) {
-    if (page!=index) {stopJog(); if (!buffer.isEmpty()) discard=true;}
+    if (page!=index) {stopJog(); stopPneumatics(); if (!buffer.isEmpty()) discard=true;}
     page=index; emit changed();
 }
 void Station::setActive(bool value) {
     active=value;
-    if (!active) {stopJog(); if (!buffer.isEmpty()) discard=true;}
+    if (!active) {stopJog(); stopPneumatics(); if (!buffer.isEmpty()) discard=true;}
     emit changed();
 }
 void Station::connectServer() {
@@ -198,7 +201,7 @@ void Station::connectServer() {
                              physical()?port:settings["simulator"].toObject()["port"].toInt());
 }
 void Station::offline(QString reason) {
-    recovering=false; retry=false; accepted.clear(); transfer={}; features={}; configKnown=false; commissioned=false;
+    airPageActive=false; recovering=false; retry=false; accepted.clear(); transfer={}; features={}; configKnown=false; commissioned=false;
     touch={}; captureId=0; touchMove.clear();
     if (physical() || physicalRevision) initialized=false;
     status={}; positions={}; age.invalidate(); pending.clear(); deadlines.clear();
@@ -216,6 +219,8 @@ void Station::send(QString name,QJsonObject data) {
     data["id"]=++nextId; data["v"]=1; data["cmd"]=name;
     auto line=QJsonDocument(data).toJson(QJsonDocument::Compact)+'\n';
     if (line.size()>512 || socket.write(line)!=line.size()) {offline("Send failed");return;}
+    // A lease renewal never changes the output selection or disables the buttons.
+    if (name=="pneumaticTest" && data["output"]==0 && data["on"]==true) name="airRenew";
     pending[nextId]=name; deadlines.insert(nextId,QDeadlineTimer(3000)); emit changed();
 }
 void Station::receive() {
@@ -378,6 +383,30 @@ void Station::command(QString name,QVariantMap fields) {
             }
         } else if (name=="spindle" && data["rpm"].toInt(-1)==0) send(name,data);
     }
+}
+
+bool Station::canTestAir() const {
+    return live() && active && page==2 && features["pneumaticTest"].toBool()
+        && status["pneumaticTest"].toArray().size()==9 && !busy() && !hold
+        && !recovering && !touch.active() && transfer.isEmpty() && cycle.isEmpty()
+        && status["estop"]==false && status["fault"].isNull() && !status["recoveryRequired"].toBool()
+        && status["loadId"].isNull() && status["activeTool"].isNull()
+        && (status["state"]=="idle" || status["state"]=="unconfigured" || status["state"]=="needsStartup");
+}
+
+void Station::togglePneumatic(int output) {
+    if (!canTestAir() || output<1 || output>9) return;
+    auto current=status["pneumaticTest"].toArray().at(output-1);
+    if (!current.isBool()) return;
+    airPageActive=true;
+    send("pneumaticTest",{{"output",output},{"on",!current.toBool()}});
+}
+
+void Station::stopPneumatics() {
+    airPageActive=false;
+    if (live() && features["pneumaticTest"].toBool() &&
+        (status["pneumaticTest"].toArray().contains(true) || pending.values().contains("pneumaticTest")))
+        send("pneumaticTest",{{"output",0},{"on",false}});
 }
 
 void Station::stopJog() {

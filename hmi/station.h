@@ -28,6 +28,8 @@ public:
     Q_INVOKABLE void command(QString name, QVariantMap fields={});
     Q_INVOKABLE QStringList ports() const;
     Q_INVOKABLE void stopJog();
+    Q_INVOKABLE void stopPneumatics();
+    Q_INVOKABLE void togglePneumatic(int output);
     Q_INVOKABLE void setPage(int index);
     Q_INVOKABLE void setActive(bool active);
     void serialData(QByteArray data);
@@ -67,6 +69,8 @@ private:
     QSerialPort reader;
     QTimer jogTimer, watchdog, scanTimer, calculationTimer;
     QElapsedTimer age, positionAge;
+    bool airPageActive=false;
+    bool canTestAir() const;
     QHash<int,QString> pending;
     QHash<int,QDeadlineTimer> deadlines;
     QJsonObject jog;

@@ -14,7 +14,7 @@ ApplicationWindow {
         snapshot: root.v
         transientParent: root
     }
-    onClosing: monitor.close()
+    onClosing: { station.stopPneumatics(); monitor.close() }
     function askForAction(name) {
         if (!v.physical) {station.command(name);return}
         confirmAction.action=name
@@ -40,7 +40,7 @@ ApplicationWindow {
             }
         }
     }
-    onActiveChanged: if (!active) station.stopJog()
+    onActiveChanged: if (!active) { station.stopJog(); station.stopPneumatics() }
     property int page: 0
     property var v: station.view
     property var s: v.s
@@ -369,14 +369,50 @@ ApplicationWindow {
             RowLayout {
                 spacing:15
                 Repeater {
-                    model:["Axes","Spindle test","Lights & beep","Tool touch-off"]
-                    TapButton {Layout.fillWidth:true;text:modelData;primary:manual===index;onClicked:{station.stopJog();manual=index}}
+                    model:["Axes","Spindle test","Lights & beep","Tool touch-off","Pneumatics"]
+                    TapButton {Layout.fillWidth:true;text:modelData;primary:manual===index;onClicked:{station.stopJog();if (manual===4 && index!==4) station.stopPneumatics();manual=index}}
                 }
             }
             Card {
                 Layout.fillWidth:true; Layout.fillHeight:true
                 property bool available:v.controls && v.idle && v.initialized && !v.running && !v.loaded && !v.touch.active
                 id: manualCard
+                Column {
+                    id: air
+                    visible:manual===4
+                    x:24; y:18; width:parent.width-48; spacing:14
+                    property var outputs: v.online && v.features.pneumaticTest && s.pneumaticTest || []
+                    Row {
+                        width:parent.width
+                        Display {width:parent.width-340; font.pixelSize:21
+                            text:!v.online?"Offline":!v.features.pneumaticTest?"Controller does not support pneumatic testing":
+                                !v.canTestAir && !v.busy?"Unavailable · check machine state and clear stock":"Commanded outputs · tap to toggle"
+                        }
+                        Display {width:340; horizontalAlignment:Text.AlignRight; font.pixelSize:21
+                            text:s.pressurePsi!=null ? "Manifold   "+mm(s.pressurePsi)+" psi" :
+                                s.diagnostics && s.diagnostics.pressureMv!=null ? "Pressure input   "+s.diagnostics.pressureMv+" mV" : "Pressure unavailable"}
+                    }
+                    GridLayout {
+                        columns:4; columnSpacing:14; rowSpacing:14
+                        Repeater {
+                            model:9
+                            TapButton {
+                                objectName:"pneumatic"+(index+1)
+                                Layout.preferredWidth:(air.width-42)/4
+                                property var level:air.outputs[index]
+                                text:(index===8?"Air burst":"Clamp "+(index+1))+"    "+(level==null?"—":level?"ON":"OFF")
+                                primary:level===true
+                                enabled:v.canTestAir && level!=null
+                                onClicked:station.togglePneumatic(index+1)
+                            }
+                        }
+                        Display {Layout.columnSpan:2;Layout.fillWidth:true;Layout.preferredHeight:82;horizontalAlignment:Text.AlignHCenter
+                            font.pixelSize:20; text:"Leaving this page turns all tests off."}
+                        TapButton {Layout.preferredWidth:(air.width-42)/4;text:"All off";warning:true
+                            enabled:v.online && !!v.features.pneumaticTest
+                            onClicked:station.stopPneumatics()}
+                    }
+                }
                 Column {
                     visible:manual===0; x:24;y:22;spacing:17
                     Row {

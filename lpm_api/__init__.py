@@ -91,6 +91,7 @@ FIELDS = {
     "jogStart": ("axis velocityMmPerSec", "spindleTest"),
     "jogStop": ("", ""),
     "spindle": ("tool rpm", "direction"),
+    "pneumaticTest": ("output on", ""),
     "indicator": ("", "red yellow green beepMs pulse onMs offMs count stopPulse"),
     "drill": ("loadId expectedLengthMm tool xMm yMm zStartMm zStopMm spindleRpm feedMmPerSec", ""),
     "pause": ("", ""),
@@ -131,6 +132,9 @@ def validate(msg):
         require(type(params.get("spindleTest", False)) is bool)
     elif cmd == "findEnd":
         choice(params["end"], ("leading", "trailing"))
+    elif cmd == "pneumaticTest":
+        number(params["output"], 0, 9, integer=True)
+        require(type(params["on"]) is bool)
     elif cmd == "indicator":
         outputs = ("red", "yellow", "green", "buzzer")
         if "pulse" in params:

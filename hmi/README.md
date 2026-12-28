@@ -357,3 +357,27 @@ limits, clearances and offsets need separate verification.
   check send `estop on` and `estop off` in the simulator console and confirm
   no automatic restart. Check the actual Fedora display, USB reader, touch
   cancellation and glove use on the NUC before deployment.
+
+### Pneumatic output testing
+
+Open **Manual → Pneumatics** in Simulator or Machine mode. Tap any combination
+of Clamp 1–8 (CCIO B0–B7) and Air burst (I/O-1). Tap again to switch off.
+The screen displays requested output levels. Clamps 5–8 are reserved for
+future hardware. **All off** clears the test outputs. Monitor stays read-only.
+
+The physical peer must advertise the optional [API extension](../docs/ethernet-api.md#optional-manual-pneumatic-test-v1-provisional).
+The motion-disabled pneumatic test firmware depends on separate ClearCore
+Ethernet development work. This NUC update does not include that firmware.
+Look for the `pneumatic-test-` firmware build prefix. The standard machine
+and mast-only builds omit this feature. No homing or configuration transfer
+is needed. Check the CCIO link, optics self-test and clear beams. This image
+shows the raw pressure signal and has no calibrated pressure cutoff.
+The independent hardwired E-stop and supply valve remain essential.
+
+Leaving the page or losing focus requests LOW for all nine outputs. Firmware
+also requests LOW on disconnect, a three-second renewal timeout, a blocked
+beam, fault or E-stop. After clearing the cause, acknowledge any latched
+fault and tap again. No output resumes automatically. A broken CCIO link
+can prevent delivery of LOW. Physical valve positions are unsensed.
+Before relying on the mapping, verify the individual pins, release behavior,
+disconnect and E-stop response on the bench. Machine testing is pending.

@@ -36,6 +36,32 @@ class MachineTests(unittest.TestCase):
         self.check("startup", "accepted")
         self.assertEqual(self.advance(.5)[0]["result"], "complete")
 
+    def test_pneumatic_outputs(self):
+        cmd = "pneumaticTest"
+        self.check(cmd, "INVALID_FIELDS", output=True, on=True)
+        self.check(cmd, "INVALID_FIELDS", output=1, on=1)
+        self.check(cmd, "OUT_OF_RANGE", output=10, on=True)
+        for n in range(1, 10):
+            self.check(cmd, output=n, on=True)
+        self.assertEqual(self.m.status()[cmd], [True]*9)
+        self.check(cmd, output=8, on=False)
+        self.advance(2)
+        self.check(cmd, output=0, on=True)
+        self.advance(2)
+        self.assertEqual(self.m.status()[cmd], [True]*7+[False, True])
+        self.check("startup", "BUSY")
+        self.advance(1)
+        self.check(cmd, output=0, on=True)
+        self.assertFalse(any(self.m.status()[cmd]))
+        self.check(cmd, output=9, on=True)
+        self.m.disconnect()
+        self.assertFalse(any(self.m.status()[cmd]))
+        self.ready()
+        self.check(cmd, output=3, on=True)
+        self.check(cmd, output=0, on=False)
+        self.load()
+        self.check(cmd, "LOADED", output=3, on=True)
+
     def load(self, length=2000):
         self.m.stock_mm = length
         self.check("loadAndMeasure", "accepted", **LOAD)
