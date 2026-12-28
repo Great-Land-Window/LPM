@@ -171,3 +171,13 @@ reading and explicit acknowledgement. The interrupted job remains cancelled.
 Host tests cover readings at the cutoff and 1 mV above it. Check the actual
 switching point and repeatability against a gauge. ADC resolution may skip
 these exact values. The bench diagnostic build only observes pressure.
+
+### Isolated electrical commissioning
+
+Follow the [commissioning checklist](commissioning-usb.md) before using
+the separate USB sketch. Default INPUTS issues no actuator requests.
+For each isolated output bank verify physical deactivation independently
+on completion, IO3 stop, abort and link loss. A link fault locks out
+further pulses until restart. Verify isolation before restarting.
+Never connect valve loads to the dry test bank. Host tests do not
+validate physical polarity, timing, energy removal or motor behavior.

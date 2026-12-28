@@ -5,6 +5,14 @@ ejection, and fault supervision. It starts idle and rejects motion until a
 complete, verified configuration is supplied. This firmware has **not** been
 validated on the machine and must not be uploaded or operated yet.
 
+## Isolated commissioning
+
+Use [LPM_Commissioning](LPM_Commissioning/LPM_Commissioning.ino) for the
+[staged electrical checks](../docs/commissioning-usb.md). The default bank
+is read only. Other banks are fixed at build time. Use the
+[worksheet](../docs/commissioning-results.csv) to record observations.
+Keep the six shared headers synchronized with LPM_Passive.
+
 ## USB bench console
 
 **Select the bench build explicitly.** The default machine sketch turns on

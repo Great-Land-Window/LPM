@@ -5,6 +5,9 @@ Git SHA, board serial, firmware image and build, switch port, address,
 test result, observations and reviewer. All hardware assumptions remain
 provisional. A passing TCP test only establishes observed communications.
 
+For isolated electrical checks see the [USB commissioning guide](commissioning-usb.md)
+and [results sheet](commissioning-results.csv).
+
 ## 1. Preserve the installed machine
 
 - [ ] Identify the installed ClearCore and whether it holds the production

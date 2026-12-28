@@ -8,7 +8,7 @@ enum {
     CLEARCORE_PIN_IO0, CLEARCORE_PIN_IO1, CLEARCORE_PIN_IO2, CLEARCORE_PIN_IO3,
     CLEARCORE_PIN_IO4, CLEARCORE_PIN_DI6, CLEARCORE_PIN_DI7, CLEARCORE_PIN_DI8,
     CLEARCORE_PIN_A9, CLEARCORE_PIN_A10, CLEARCORE_PIN_A11, CLEARCORE_PIN_A12,
-    CLEARCORE_PIN_CCIOA1, CLEARCORE_PIN_CCIOA2, CLEARCORE_PIN_CCIOA3, CLEARCORE_PIN_CCIOA4,
+    CLEARCORE_PIN_CCIO_BASE, CLEARCORE_PIN_CCIOA1, CLEARCORE_PIN_CCIOA2, CLEARCORE_PIN_CCIOA3, CLEARCORE_PIN_CCIOA4,
     CLEARCORE_PIN_CCIOA5, CLEARCORE_PIN_CCIOA6, CLEARCORE_PIN_CCIOA7,
     CLEARCORE_PIN_CCIOB0, CLEARCORE_PIN_CCIOB1, CLEARCORE_PIN_CCIOB2, CLEARCORE_PIN_CCIOB3,
     CLEARCORE_PIN_CCIOB4, CLEARCORE_PIN_CCIOB5, CLEARCORE_PIN_CCIOB6, CLEARCORE_PIN_CCIOB7,
@@ -43,6 +43,7 @@ extern Input ConnectorA9, ConnectorA10, ConnectorA11, ConnectorA12;
 struct MotorDriver {
     enum { MOVE_TARGET_ABSOLUTE, HLFB_ASSERTED, HLFB_HAS_MEASUREMENT,
            HLFB_MODE_HAS_BIPOLAR_PWM, HLFB_CARRIER_482_HZ };
+    enum { HLFB_DEASSERTED = 10 };
     struct Status { struct { bool AlertsPresent = false; } bit; } status;
     union AlertRegMotor {
         uint32_t reg;
@@ -90,7 +91,62 @@ struct MotorManager {
 extern MotorManager MotorMgr;
 struct ComPort { void Mode(int) {} void PortOpen() {} };
 extern ComPort ConnectorCOM0;
-struct CCIOManager { bool broken = false; int CcioCount() { return 3; } bool LinkBroken() { return broken; } void CcioRediscoverEnable(bool) {} };
+using ClearCorePins = int;
+// Model all three boards for commissioning. CCIO timing runs independently
+// of the TCP session. Stop-before-replace is required to restart immediately.
+struct CcioPin {
+    int index = 0;
+    bool active = false;
+    uint32_t on = 0, off = 0, last = 0, starts = 0, stops = 0;
+    uint64_t elapsed = 0;
+    uint16_t count = 0;
+    int State() const { return fakePins[index]; }
+    bool State(int value) { fakePins[index] = value; return true; }
+    void OutputPulsesStart(uint32_t high, uint32_t low, uint16_t n, bool block) {
+        if (block || !high || !low || active) __builtin_trap();
+        ++starts;
+        on = high; off = low; count = n;
+        elapsed = 0;
+        last = fakeMs;
+        active = true;
+        State(HIGH);
+    }
+    void OutputPulsesStop(bool immediately) {
+        if (!immediately) __builtin_trap();
+        ++stops;
+        active = false;
+        State(LOW);
+    }
+    void tick() {
+        if (!active) return;
+        elapsed += uint32_t(fakeMs - last);
+        last = fakeMs;
+        const uint64_t period = on + off;
+        if (count && elapsed >= period * (count - 1) + on) active = false;
+        State(active && elapsed % period < on);
+    }
+};
+struct CCIOManager {
+    bool broken = false;
+    int boards = 3;
+    int CcioCount() { return boards; }
+    bool LinkBroken() { return broken; }
+    void CcioRediscoverEnable(bool) {}
+    CcioPin pins[24];
+    CcioPin *PinByIndex(int index) {
+        const unsigned n = index - CLEARCORE_PIN_CCIO_BASE;
+        if (n >= 24) return nullptr;
+        pins[n].index = index;
+        return &pins[n];
+    }
+    void tick() { for (auto &p : pins) p.tick(); }
+    uint64_t OutputPulsesActive() const {
+        uint64_t mask = 0;
+        for (unsigned i = 0; i < 24; ++i)
+            if (pins[i].active) mask |= 1ULL << i;
+        return mask;
+    }
+};
 extern CCIOManager CcioMgr;
 struct SerialFake { void begin(int) {} };
 extern SerialFake Serial;
