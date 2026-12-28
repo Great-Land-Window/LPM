@@ -3,6 +3,7 @@ import fcntl
 import os
 from pathlib import Path
 import shutil
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -50,6 +51,14 @@ def publish(binary, revision):
     link.replace(current)
 
 
+def updater_command():
+    return "#!/bin/sh\nexec /usr/bin/python3 " + shlex.quote(str(ROOT / "hmi/update.py"))
+
+
+def updater_script():
+    return updater_command() + ' "$@"\n'
+
+
 def desktop_command(executable):
     return f'Exec="{executable}-update" --desktop'
 
@@ -57,6 +66,10 @@ def desktop_command(executable):
 def migrate_shortcuts():
     # Existing updaters import rebuild() from the new checkout after pulling.
     home = Path.home()
+    launcher = home / ".local/bin/lpm-update"
+    if launcher.is_file() and not launcher.is_symlink():
+        if launcher.read_text() == updater_command() + "\n":
+            launcher.write_text(updater_script())
     executable = str(home / ".local/bin/lpm").replace("%", "%%")
     old_commands = {
         f'Exec=konsole --hold -e "{executable}-update"',

@@ -5,8 +5,7 @@ from ipaddress import IPv4Address
 import os
 from pathlib import Path
 import shutil
-import shlex
-from update import desktop_command, publish, git
+from update import desktop_command, publish, git, updater_script
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -63,7 +62,7 @@ os.execv(binary, [binary, mode, str(a.address), *flags])
     if any(c in executable for c in ('"', '\\', '$', '`', '\n')):
         raise SystemExit("Unsupported special character in launcher path")
     updater = run.with_name("lpm-update")
-    updater.write_text("#!/bin/sh\nexec /usr/bin/python3 "+shlex.quote(str(ROOT / "hmi/update.py"))+"\n")
+    updater.write_text(updater_script())
     updater.chmod(0o755)
     entry = menu / "lpm-update.desktop"
     entry.write_text(f"""[Desktop Entry]

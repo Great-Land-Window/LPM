@@ -27,6 +27,10 @@ class Updates(unittest.TestCase):
         desktop = home / "Desktop/lpm-update.desktop"
         menu = self.app / "applications/lpm-update.desktop"
         executable = str(home / ".local/bin/lpm")
+        launcher = home / ".local/bin/lpm-update"
+        launcher.parent.mkdir(parents=True)
+        launcher.write_text(update.updater_command() + "\n")
+        launcher.chmod(0o755)
         for entry in (desktop, menu):
             entry.parent.mkdir(parents=True, exist_ok=True)
             entry.write_text(f'Exec=konsole --hold -e "{executable}-update"\n')
@@ -34,6 +38,8 @@ class Updates(unittest.TestCase):
         with patch.object(update, "APP", self.app / "lpm"), patch.object(Path, "home", return_value=home), \
                 patch.object(update.shutil, "which", return_value=None):
             update.migrate_shortcuts()
+            self.assertEqual(launcher.read_text(), update.updater_script())
+            self.assertTrue(launcher.stat().st_mode & 0o100)
             for entry in (desktop, menu):
                 self.assertNotIn("--hold", entry.read_text())
                 self.assertIn("--desktop", entry.read_text())
@@ -41,6 +47,12 @@ class Updates(unittest.TestCase):
             desktop.write_text("Exec=custom\n")
             update.migrate_shortcuts()
             self.assertEqual(desktop.read_text(), "Exec=custom\n")
+
+    def test_updater_script_forwards_desktop_argument(self):
+        launcher = self.app / "lpm-update"
+        launcher.write_text(update.updater_script().replace("/usr/bin/python3", "/bin/echo", 1))
+        result = subprocess.check_output(["/bin/sh", str(launcher), "--desktop"], text=True)
+        self.assertEqual(result.strip(), f"{update.ROOT / 'hmi/update.py'} --desktop")
 
     def test_duplicate_desktop_update_skips_konsole(self):
         with (self.app / "desktop-update.lock").open("a") as lock, \
