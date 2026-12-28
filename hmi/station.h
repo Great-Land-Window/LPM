@@ -54,6 +54,8 @@ private:
     QString touchMove;
     double touchDelta=0;
     bool controls() const;
+    bool localStartupJog() const;
+    bool canJog() const;
     bool canTransfer() const;
     bool canTestJog() const;
     QVariantMap jogLimits() const;

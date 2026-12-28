@@ -502,3 +502,13 @@ and physical trip and recovery tests remain open.
   output 0 OFF request with a controller status that clears all channels
   without an OFF request. Check the beam indicators during Clamp 3 travel
   if the controller clears the channels.
+
+### Local startup and Y/Z jog handoff
+
+- [x] Qt supports Startup and unloaded Y/Z hold-to-run jog at up to 5 mm/s
+  with the firmware’s `localStartupJog` capability. The
+  firmware-local permission is session-scoped. After reconnect, the HMI
+  checks the capability again and requires Startup before jogging. Qt
+  loopback tests cover Startup, both axes, lease renewal, release, excluded
+  commands and permission reset. Machining retains the commissioning gate.
+- [ ] Verify the startup sequence and Y/Z movement on the machine.

@@ -14,11 +14,23 @@ static QJsonObject wireRecord(QJsonObject record, bool continuousX) {
 bool Station::controls() const {
     if (recovering) return false;
     if (!physical() && !physicalRevision) return true;
-    return configKnown && commissioned && !installed.isEmpty() &&
+    return configKnown && features["localStartupJog"]!=true && commissioned && !installed.isEmpty() &&
            status["configuredRevision"].toInt()==revision;
 }
 
+bool Station::localStartupJog() const {
+    return physical() && live() && configKnown && features["localStartupJog"]==true &&
+           !commissioned && physicalRevision==0 && revision==1 && status["configuredRevision"]==1;
+}
+
+bool Station::canJog() const {
+    return (controls() || localStartupJog()) && initialized && idle() &&
+           cycle.isEmpty() && !touch.active() && status["loadId"].isNull() &&
+           status["activeTool"].isNull() && (!localStartupJog() || status["activeId"].isNull());
+}
+
 QVariantMap Station::jogLimits() const {
+    if (localStartupJog()) return {{"x",0},{"y",5},{"z",5}};
     const double fallback=physical() || physicalRevision ? 0 : 50;
     QVariantMap limits{{"x",fallback},{"y",fallback},{"z",fallback}};
     for (const auto &entry:installed) {
@@ -37,7 +49,7 @@ bool Station::canTestJog() const {
 
 bool Station::canTransfer() const {
     auto state=status["state"].toString();
-    if (recovering || !machine || !configKnown || !live() || !editable() || !pending.isEmpty() ||
+    if (features["localStartupJog"]==true || recovering || !machine || !configKnown || !live() || !editable() || !pending.isEmpty() ||
         !transfer.isEmpty() || status["estop"].toBool() || !status["fault"].isNull() ||
         status["recoveryRequired"].toBool() ||
         !(state=="idle" || state=="unconfigured" || state=="needsStartup")) return false;
@@ -125,7 +137,8 @@ void Station::readConfig(QJsonObject reply, bool commit) {
         status["homed"]=false;
     }
     if (!image) {
-        if (physical()) notify("Controller settings • transfer a reviewed configuration");
+        if (localStartupJog()) notify("Startup and Y/Z jog only");
+        else if (physical()) notify("Controller settings • transfer a reviewed configuration");
         return;
     }
     matchSavedImage();

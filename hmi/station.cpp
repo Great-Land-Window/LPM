@@ -46,7 +46,13 @@ Station::Station(QString directory, MachineDraft *draft, QHostAddress host, quin
     calculationTimer.setSingleShot(true);
     connect(&calculationTimer,&QTimer::timeout,this,[this]{failCycle("Calculation timed out");});
     connect(&jogTimer,&QTimer::timeout,this,[this]{
-        if (!live() || page!=2 || !active) stopJog();
+        const bool localInvalid=features["localStartupJog"]==true &&
+            (!localStartupJog() || recovering || !status["homed"].toBool() ||
+             status["estop"].toBool() || !status["fault"].isNull() ||
+             status["recoveryRequired"].toBool() || status["ejectRequired"].toBool() ||
+             !status["loadId"].isNull() || !status["activeTool"].isNull() ||
+             (status["state"]!="idle" && status["state"]!="jogStart"));
+        if (!live() || page!=2 || !active || localInvalid) stopJog();
         else if (!pending.values().contains("jogStart")) send("jogStart",jog);
     });
     connect(&watchdog,&QTimer::timeout,this,[this]{
@@ -114,11 +120,12 @@ QVariantMap Station::view() const {
     QVariantList holes;
     for (const auto &hole : steps) holes.append(hole["xMm"].toDouble());
     const bool permitted=controls();
+    const bool local=localStartupJog();
     return {{"physical",physical()},{"peer",physical()?address.toString():"Simulator"},
         {"retry",retry},{"recovering",recovering},{"cancelling",pending.values().contains("cancel") || data["cancelPending"].toBool()},{"machineMode",physical() || physicalRevision>0},
         {"physicalRevision",physicalRevision},{"configKnown",configKnown},{"commissioned",commissioned},
         {"canTransfer",canTransfer()},{"transfer",!transfer.isEmpty()},
-        {"jogLimits",jogLimits()},{"features",features.toVariantMap()},
+        {"localStartupJog",local},{"canJog",canJog()},{"jogLimits",jogLimits()},{"features",features.toVariantMap()},
         {"canTestAir",canTestAir()},{"testJog",canTestJog()},{"controls",permitted},{"touch",touch.view()},
         {"online",live()},{"s",data.toVariantMap()},{"pos",positions.toVariantMap()},
         {"message",message},{"error",error},{"reader",physical()?"Scanner disabled":reader.isOpen()?"USB serial":readerError.isEmpty()?"Sample scans":readerError},
@@ -129,12 +136,13 @@ QVariantMap Station::view() const {
         {"travel",travel},{"vertical",vertical},{"cuts",stick.loadParameters().toVariantMap()},
         {"target",stick.nominal},{"actual",stick.measured},{"loaded",data["loadId"].toInt()>0},
         {"canPause",canPause},{"pausing",pending.values().contains("pause")},
-        {"resume",live() && permitted && hold && !data["ejectRequired"].toBool() && !data["cancelPending"].toBool() && data["state"]=="paused"
+        {"resume",live() && (permitted || local) && hold && !data["ejectRequired"].toBool() && !data["cancelPending"].toBool() && data["state"]=="paused"
             && !data["estop"].toBool() && data["fault"].isNull() && !data["recoveryRequired"].toBool()
             && (retry ? pending.size()==1 && pending.values().contains("loadAndMeasure")
                       : !busy()
             && !data["lengthRejected"].toBool() && (cycle.isEmpty() || verified))},
-        {"canStart",live() && permitted && editable() && !data["recoveryRequired"].toBool() && error.isEmpty() && data["fault"].isNull() && !data["estop"].toBool()}};
+        {"canStart",live() && (permitted || (local &&
+            (data["state"]=="idle" || data["state"]=="needsStartup"))) && editable() && !data["recoveryRequired"].toBool() && error.isEmpty() && data["fault"].isNull() && !data["estop"].toBool()}};
 }
 
 bool Station::save(QVariantMap values) {return apply(QJsonObject::fromVariantMap(values),true);}
@@ -352,7 +360,9 @@ void Station::command(QString name,QVariantMap fields) {
     }
     if (!transfer.isEmpty() || (recovering && name!="getPosition")) return;
     if (status["ejectRequired"].toBool() && name!="eject" && name!="getPosition" && name!="indicator" && name!="acknowledge" && name!="pause") return;
-    if (!controls() && name!="getPosition" && name!="pause" && name!="acknowledge") return;
+    const bool local=localStartupJog();
+    if (!controls() && name!="getPosition" && name!="pause" && name!="acknowledge" &&
+        !(local && (name=="start" || name=="jogStart" || name=="resume" || name=="cancel"))) return;
     if (name.startsWith("touch")) {touchCommand(name,data);return;}
     if (name=="start" && view()["canStart"].toBool()) {
         initialized=false;
@@ -382,7 +392,7 @@ void Station::command(QString name,QVariantMap fields) {
                 const bool test=name=="testJog";
                 const QString axis=data["axis"].toString();
                 const double velocity=data["velocityMmPerSec"].toDouble();
-                if (!status["loadId"].isNull() || !velocity ||
+                if ((!test && !canJog()) || !status["loadId"].isNull() || !velocity ||
                     qAbs(velocity)>jogLimits().value(axis).toDouble() ||
                     (test ? !canTestJog() : !status["activeTool"].isNull())) return;
                 jog={{"axis",axis},{"velocityMmPerSec",velocity}};
@@ -398,7 +408,7 @@ void Station::command(QString name,QVariantMap fields) {
 }
 
 bool Station::canTestAir() const {
-    return live() && active && page==2 && features["pneumaticTest"].toBool()
+    return live() && active && page==2 && features["localStartupJog"]!=true && features["pneumaticTest"].toBool()
         && status["pneumaticTest"].toArray().size()==9 && !busy() && !hold
         && !recovering && !touch.active() && transfer.isEmpty() && cycle.isEmpty()
         && status["estop"]==false && status["fault"].isNull() && !status["recoveryRequired"].toBool()

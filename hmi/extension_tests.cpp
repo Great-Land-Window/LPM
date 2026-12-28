@@ -97,6 +97,95 @@ private slots:
         QTest::qWait(100);
         QCOMPARE(peer->bytesAvailable(),0);
     }
+    void localStartupJog() {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        MachineDraft machine(LPM_MACHINE_DRAFT);
+        Station st(dir.path(),&machine,QHostAddress::LocalHost,server.serverPort());
+        auto frame=status;
+        frame["source"]="clearcore";
+        frame["state"]="needsStartup";
+        frame["configuredRevision"]=1;
+        frame["beamBlocked"]=QJsonArray{false,false,false};
+        const auto get=[&](QString key){return st.view().value(key);};
+        QTRY_VERIFY(server.hasPendingConnections());
+        auto peer=server.nextPendingConnection();
+        auto read=[&]{return QJsonDocument::fromJson(peer->readLine()).object();};
+        auto config=[&](bool enabled){
+            push(peer,{{"v",1},{"id",read()["id"]},{"result","complete"},{"commissioned",false},
+                {"physicalRevision",QJsonValue::Null},{"revision",1},
+                {"features",QJsonObject{{"localStartupJog",enabled}}}});
+        };
+        push(peer,frame);
+        QTRY_VERIFY(peer->canReadLine());
+        config(true);
+        QTRY_VERIFY(get("localStartupJog").toBool() && get("canStart").toBool());
+        QVERIFY(!get("controls").toBool() && !get("canJog").toBool() && !get("canTransfer").toBool());
+        st.setPage(2);
+        st.command("jogStart",{{"axis","y"},{"velocityMmPerSec",5}});
+        st.command("start");
+        QTRY_VERIFY(peer->canReadLine());
+        auto startup=read();
+        QCOMPARE(startup["cmd"].toString(),"startup");
+        push(peer,{{"v",1},{"id",startup["id"]},{"result","accepted"}});
+        frame["state"]="startup";
+        frame["activeId"]=startup["id"];
+        push(peer,frame);
+        QTRY_VERIFY(get("busy").toBool());
+        QVERIFY(!get("canJog").toBool() && !get("canStart").toBool());
+        frame["state"]="idle";
+        frame["activeId"]=QJsonValue::Null;
+        frame["homed"]=true;
+        push(peer,{{"v",1},{"id",startup["id"]},{"result","complete"}});
+        push(peer,frame);
+        QTRY_VERIFY(get("canJog").toBool());
+        const auto limits=get("jogLimits").toMap();
+        QCOMPARE(limits["x"].toInt(),0);
+        QCOMPARE(limits["y"].toInt(),5);
+        QCOMPARE(limits["z"].toInt(),5);
+        for (QString cmd:{"move","eject","spindle","drill","loadAndMeasure","testJog","indicator","touchLoad"})
+            st.command(cmd,{{"axis","y"},{"velocityMmPerSec",5},{"positionMm",1},{"rpm",0}});
+        st.setPage(5);
+        st.command("transfer");
+        st.setPage(2);
+        st.command("jogStart",{{"axis","x"},{"velocityMmPerSec",5}});
+        st.command("jogStart",{{"axis","y"},{"velocityMmPerSec",5.1}});
+        QTest::qWait(100);
+        QCOMPARE(peer->bytesAvailable(),0);
+        for (QString axis:{"y","z"}) {
+            st.command("jogStart",{{"axis",axis},{"velocityMmPerSec",-5}});
+            QTRY_VERIFY(peer->canReadLine());
+            auto jog=read();
+            QCOMPARE(jog["cmd"].toString(),"jogStart");
+            QCOMPARE(jog["axis"].toString(),axis);
+            QCOMPARE(jog["velocityMmPerSec"].toInt(),-5);
+            push(peer,{{"v",1},{"id",jog["id"]},{"result","complete"}});
+            if (axis=="y") {
+                QTRY_VERIFY(peer->canReadLine());
+                jog=read();
+                QCOMPARE(jog["cmd"].toString(),"jogStart");
+                QCOMPARE(jog["axis"].toString(),axis);
+                push(peer,{{"v",1},{"id",jog["id"]},{"result","complete"}});
+            }
+            st.stopJog();
+            QTRY_VERIFY(peer->canReadLine());
+            auto stop=read();
+            QCOMPARE(stop["cmd"].toString(),"jogStop");
+            push(peer,{{"v",1},{"id",stop["id"]},{"result","complete"}});
+            QTRY_VERIFY(get("canJog").toBool());
+        }
+        peer->disconnectFromHost();
+        QTRY_VERIFY(!get("online").toBool());
+        QVERIFY(!get("localStartupJog").toBool() && !get("canJog").toBool() && !get("canStart").toBool());
+        QTRY_VERIFY(server.hasPendingConnections());
+        peer=server.nextPendingConnection();
+        push(peer,frame);
+        QTRY_VERIFY(peer->canReadLine());
+        QVERIFY(!get("localStartupJog").toBool() && !get("canJog").toBool());
+        config(false);
+        QTRY_VERIFY(get("configKnown").toBool());
+        QVERIFY(!get("localStartupJog").toBool() && !get("canJog").toBool() && !get("canStart").toBool());
+    }
     void retry() {
         QTcpServer server;
         QVERIFY(server.listen(QHostAddress::LocalHost));

@@ -44,7 +44,13 @@ ApplicationWindow {
     property int page: 0
     property var v: station.view
     property var s: v.s
-    onVChanged: if (v.canPause && pad && pad.visible) pad.close()
+    onVChanged: {
+        if (v.canPause && pad && pad.visible) pad.close()
+        if (v.localStartupJog) {
+            if (axis==="x") axis="y"
+            if (manual!==0) manual=0
+        }
+    }
     property var cfg: station.config
     property bool fault: v.online && (s.estop || !!s.fault || !!s.recoveryRequired)
     property bool startNeeded: v.online && (!v.initialized || !s.homed) && !v.loaded
@@ -192,7 +198,7 @@ ApplicationWindow {
                      v.running ? v.name+"  ·  "+v.step+" / "+v.count+" steps complete" : v.reader))
             }
             TapButton { visible: v.running && page!==1; text:"View cycle"; primary:true; onClicked:page=1 }
-            Display { visible: !v.running || page===1; text:v.physical?"CLEARCORE":"TEST DATA"; color:"#815213";font.bold:true;font.pixelSize:18 }
+            Display { visible: !v.running || page===1; text:v.localStartupJog?"Startup and Y/Z jog only":v.physical?"CLEARCORE":"TEST DATA"; color:"#815213";font.bold:true;font.pixelSize:18 }
         }
     }
 
@@ -206,9 +212,10 @@ ApplicationWindow {
                     Layout.fillHeight:true; Layout.fillWidth:true
                     Layout.preferredWidth:575
                     text:["Production","Manual","Diagnostics","Settings"][index]
-                    caption:[v.running?"View the current stick":"Scan and process sticks","Move axes and test tools","See readings and faults","HMI and controller"][index]
+                    caption:[v.running?"View the current stick":"Scan and process sticks",v.localStartupJog?"Hold to jog Y or Z":"Move axes and test tools","See readings and faults","HMI and controller"][index]
                     mark:["◎","✥","∿","≡"][index]
                     primary:index===0
+                    enabled:!v.localStartupJog || index!==0
                     onClicked:page=index+1
                 }
             }
@@ -370,7 +377,7 @@ ApplicationWindow {
                 spacing:15
                 Repeater {
                     model:["Axes","Spindle test","Lights & beep","Tool touch-off","Pneumatics"]
-                    TapButton {Layout.fillWidth:true;text:modelData;primary:manual===index;onClicked:{station.stopJog();if (manual===4 && index!==4) station.stopPneumatics();manual=index}}
+                    TapButton {Layout.fillWidth:true;text:modelData;primary:manual===index;enabled:!v.localStartupJog || index===0;onClicked:{station.stopJog();if (manual===4 && index!==4) station.stopPneumatics();manual=index}}
                 }
             }
             Card {
@@ -421,7 +428,7 @@ ApplicationWindow {
                             model:["x","y","z"]
                             TapButton {
                                 text:modelData.toUpperCase()+"    "+mm(v.pos.commandedMm?v.pos.commandedMm[modelData]:s.axes?s.axes[modelData].positionMm:null)
-                                primary:axis===modelData; enabled:!v.busy
+                                primary:axis===modelData; enabled:!v.busy && (!v.localStartupJog || modelData!=="x")
                                 onClicked:axis=modelData
                             }
                         }
@@ -435,7 +442,7 @@ ApplicationWindow {
                             model:["Hold to jog −","Hold to jog +"]
                             TapButton {
                                 text:modelData; primary:true
-                                enabled:pressed || (manualCard.available && !s.activeTool && jogSpeed>0 && jogSpeed<=jogMax)
+                                enabled:pressed || (v.canJog && jogSpeed>0 && jogSpeed<=jogMax)
                                 onPressed:station.command("jogStart",{axis:axis,velocityMmPerSec:jogSpeed*(index?1:-1)})
                                 onReleased:station.stopJog()
                                 onCanceled:station.stopJog()
@@ -448,7 +455,7 @@ ApplicationWindow {
                     }
                     Row {
                         spacing:15
-                        TapButton {text:moveMm+" mm"; onClicked:edit("Position or increment · mm",moveMm,n=>moveMm=n)}
+                        TapButton {text:moveMm+" mm"; enabled:!v.localStartupJog; onClicked:edit("Position or increment · mm",moveMm,n=>moveMm=n)}
                         TapButton {text:"Move absolute";enabled:manualCard.available&&!s.activeTool;onClicked:station.command("move",{axis:axis,positionMm:moveMm})}
                         TapButton {text:"Move relative";enabled:manualCard.available&&!s.activeTool;onClicked:station.command("move",{axis:axis,deltaMm:moveMm})}
                         Column {
