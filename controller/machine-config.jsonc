@@ -1,0 +1,337 @@
+// LPM • working machine configuration • DRAFT ONLY • schema 2
+// SET = selected convention or requirement. VERIFY = provisional value. OPEN = missing value.
+// Do not send this file. Null fields intentionally prevent a valid configuration transfer.
+// Values use mm, mm/s, mm/s², ms and signed torque %. See ../docs/machine-config.md.
+// IDs and revision 1 are illustrative. The HMI assigns fresh IDs and a monotonic revision.
+// Each object follows the Ethernet record format. Comments and array brackets stay on the NUC.
+[
+  // Begin • four profile layouts and three historical pressure readings
+  {
+    "v": 1, "id": 1, "cmd": "configBegin", "revision": 1,
+    "schemaVersion": 2,                   // Configuration format for API v1.
+    "layoutCount": 4,                     // One starting cut pair for each cross section.
+    "pressurePointCount": 3               // Historical pairs only. Legacy zero was below 2000 mV, with no exact reading.
+  },
+  // Job defaults and manifold interlock
+  {
+    "v": 1, "id": 2, "cmd": "configSet", "revision": 1, "seq": 1, "section": "general",
+    "lengthToleranceMm": 1,               // SET  Allowed difference either way between job length and measured tip-to-tip length.
+    "spindleIdleMs": 10000,               // SET  How long a retained spindle may run between holes before stopping.
+    "motionTimeoutMs": 60000,             // SET  Provisional 60 s per action through completion. Empty feed has its own retry timer.
+    "maxFeedMmPerSec": 5,                 // SET  Cutting feed ceiling (300 mm/min). Verify each cutter at its own lower or equal limit.
+    "fullScaleCurrentMa": 20,             // SET  IO-0 sends 20 mA for a 10 V speed command across 500 ohms. Verify each RPM curve separately.
+    "minimumPressureMv": 4500,            // VERIFY  Strictly above 4500 mV. Recheck against 30 psi on A-12 with the 499 ohm shunt.
+    "minimumPressurePsi": 30,             // SET  Require more than 30 psi on the machine side. Gauge calibration remains provisional.
+    "enableIndicators": true,             // SET  Allow HMI lamp and buzzer commands after local approval. Verify pulse timing and duty limits.
+    "enableSpindleTest": true             // SET  Allow unloaded standalone RPM tests after local approval. Test jog requires explicit opt-in. Keep off during touch-off.
+  },
+  // Home references • legacy-homing.h.txt lines 172–176
+  {
+    "v": 1, "id": 3, "cmd": "configSet", "revision": 1, "seq": 2, "section": "startup",
+    "yHomeOffsetMm": 5.938,               // VERIFY  Drive roller edge is Y zero. Confirm legacy +950 counts after assembly.
+    "zHomeOffsetMm": 45.119,              // VERIFY  Roller tops are Z zero. Legacy reference uses 7219 counts and already includes a 25 mm reference tool.
+    "zParkMm": -5,                        // SET  Nominal park at −5 mm. The longest installed tool may require more gantry retraction.
+    "zClearanceMm": -5,                   // SET  Keep every tip at least 5 mm below roller tops at the shared park position.
+    "startupTimeoutMs": 15000             // SET  Allow 15 seconds per motor startup phase, within the 60 second overall limit.
+  },
+  // Entering end • shared fine approach and retreat settings
+  {
+    "v": 1, "id": 4, "cmd": "configSet", "revision": 1, "seq": 3, "section": "forward",
+    "loadingVelocityMmPerSec": 300,       // SET  Entry and measurement speed ceiling. Clamp limits may reduce it.
+    "forwardSlowVelocityMmPerSec": 40,    // SET  Slow approach to the stacked beams before backoff.
+    "forwardBeamOffsetMm": 0,             // SET  Set zero for slowdown based on beam spacing, cut and braking allowance.
+    "loadingTimeoutMs": 60000,            // SET  Time from accepted load request to beam 1 detection, at most 60000 ms.
+    "fineVelocityMmPerSec": 0.375,        // VERIFY  Trial common fine speed from leading pass (10 counts/s). Trailing pass used 20.
+    "backoffMm": -1.122,                  // VERIFY  Trial shared reverse move from leading pass (−30 counts). Confirm both edge transitions.
+    "backoffVelocityMmPerSec": 3.741      // VERIFY  Trial speed magnitude from trailing retreat (100 counts/s). Both ends now use it.
+  },
+  // Trailing end • legacy-homing.h.txt, revHomeStick
+  {
+    "v": 1, "id": 5, "cmd": "configSet", "revision": 1, "seq": 4, "section": "reverse",
+    "reverseStartMm": 0,                  // SET  Zero with reverseBeamOffsetMm selects staging from the measured trailing tip.
+    "reverseFastVelocityMmPerSec": 300,   // SET  Same fast feed ceiling as forward loading.
+    "reverseSlowVelocityMmPerSec": 40,    // SET  Same slow approach ceiling as forward homing.
+    "reverseBeamOffsetMm": 0,             // SET  With zero reverseStartMm, approach B2 directly without the B1 search.
+    "homingTimeoutMs": 15000              // SET  15 s per end-finding phase. The initial stock wait has its own timer.
+  },
+  // Tracked ejection • provisional settings for outfeed tuning
+  {
+    "v": 1, "id": 6, "cmd": "configSet", "revision": 1, "seq": 5, "section": "eject",
+    "ejectVelocityMmPerSec": 1200,        // SET  Fast feed ceiling while the last drive has grip. Clamp speed caps still apply.
+    "ejectReleaseVelocityMmPerSec": 500,  // VERIFY  Tune final feed speed against actual outfeed coast.
+    "ejectReleaseMarginMm": 30,           // VERIFY  Reach release speed this far before estimated grip loss, including miter correction.
+    "ejectTimeoutMs": 15000               // VERIFY  Overall ejection deadline including the speed transition.
+  },
+  // Nominal CAD geometry • front view • spindle 2 at X zero, beams parallel to Y
+  {
+    "v": 1, "id": 7, "cmd": "configSet", "revision": 1, "seq": 6, "section": "geometry",
+    "drive1Xmm": -385,                    // SET  CAD X of drive wheel 1 center, measured from spindle 2.
+    "drive2Xmm": -131,                    // SET  CAD X of drive wheel 2 center, measured from spindle 2.
+    "drive3Xmm": 123,                     // SET  CAD X of drive wheel 3 center, measured from spindle 2.
+    "drive4Xmm": 376,                     // SET  CAD X of drive wheel 4 center, measured from spindle 2.
+    "beam1Xmm": -308,                     // SET  CAD X of beam 1. Calibrate independently with square stock.
+    "beam1Zmm": 43,                       // SET  CAD beam 1 optical center above roller tops.
+    "beam2Xmm": 37,                       // SET  CAD X of beam 2. Calibrate independently with square stock.
+    "beam2Zmm": 57,                       // SET  CAD beam 2 optical center above roller tops, above some clamp tracks.
+    "beam3Xmm": 37,                       // SET  CAD X of beam 3. Calibrate independently with square stock.
+    "beam3Zmm": 32                        // SET  CAD beam 3 optical center above roller tops.
+  },
+  // Tracking • roller pitch 127 mm, clamp wheel diameter 64 mm, nominal stroke 25 mm
+  {
+    "v": 1, "id": 8, "cmd": "configSet", "revision": 1, "seq": 7, "section": "clamps",
+    "linealDirection": 1,                 // VERIFY  Increasing commanded X should feed stock rightward.
+    "exitXmm": 450,                       // VERIFY  Commanded trailing-tip endpoint. Check clearance and coast after grip is lost.
+    "uncertaintyMm": 2,                   // VERIFY  Provisional tracking allowance including slip and beam delays. Test separately from scale accuracy.
+    "maxTickMs": 10                       // VERIFY  Maximum gap between updates. Run every loop and measure under load.
+  },
+  // Axis X • ClearPath SDSK, ASG-Position with measured torque, 482 Hz HLFB
+  {
+    "v": 1, "id": 9, "cmd": "configSet", "revision": 1, "seq": 8, "section": "axis",
+    "axis": "x",                          // SET  Axis configured below. X feeds stock, Y and Z move the shared gantry.
+    "countsPerMm": 26.7346886,            // VERIFY  Commanded motor steps per mm of actual linear travel.
+    "maxVelocityMmPerSec": 1500,          // VERIFY  Requested X ceiling. Above legacy 24000 counts/s (897.71 mm/s). Verify on the drive.
+    "maxAccelerationMmPerSec2": 2992.368, // VERIFY  Maximum change in speed per second during normal motion.
+    "estopDecelerationMmPerSec2": 2992.368,  // VERIFY  Axis stop ramp programmed on the controller. The hardwired E-stop remains independent.
+    "maxJogVelocityMmPerSec": 0,          // VERIFY  Jog disabled pending verified travel limits and jog speed.
+    "minTorquePct": null,                 // OPEN  Lower signed HLFB torque threshold outside cutting feed.
+    "maxTorquePct": null,                 // OPEN  Upper signed HLFB torque threshold outside cutting feed.
+    "torqueFaultDelayMs": null,           // OPEN  Time outside the ordinary torque band before a fault.
+    "drillMinTorquePct": null,            // OPEN  Lower signed torque threshold on this axis during cutting feed only.
+    "drillMaxTorquePct": null,            // OPEN  Upper signed torque threshold on this axis during cutting feed only.
+    "drillTorqueFaultDelayMs": null       // OPEN  Time outside the cutting torque band before a fault.
+  },
+  // Axis Y • ClearPath SDSK, ASG-Position with measured torque, 482 Hz HLFB
+  {
+    "v": 1, "id": 10, "cmd": "configSet", "revision": 1, "seq": 9, "section": "axis",
+    "axis": "y",                          // SET  Axis configured below. X feeds stock, Y and Z move the shared gantry.
+    "countsPerMm": 160,                   // VERIFY  Commanded motor steps per mm of actual linear travel.
+    "minPositionMm": null,                // OPEN  Minimum commanded coordinate. Legacy total span 48750 counts (304.688 mm). Locate both limits relative to new Y zero.
+    "maxPositionMm": null,                // OPEN  Highest allowed commanded coordinate on this axis.
+    "maxVelocityMmPerSec": 93.75,         // VERIFY  Legacy 15000 counts/s. Verify axis speed.
+    "maxAccelerationMmPerSec2": 6250,     // VERIFY  Maximum change in speed per second during normal motion.
+    "estopDecelerationMmPerSec2": 6250,   // VERIFY  Axis stop ramp programmed on the controller. The hardwired E-stop remains independent.
+    "maxJogVelocityMmPerSec": 0,          // VERIFY  Jog disabled pending verified travel limits and jog speed.
+    "minTorquePct": null,                 // OPEN  Lower signed HLFB torque threshold outside cutting feed.
+    "maxTorquePct": null,                 // OPEN  Upper signed HLFB torque threshold outside cutting feed.
+    "torqueFaultDelayMs": null,           // OPEN  Time outside the ordinary torque band before a fault.
+    "drillMinTorquePct": null,            // OPEN  Lower signed torque threshold on this axis during cutting feed only.
+    "drillMaxTorquePct": null,            // OPEN  Upper signed torque threshold on this axis during cutting feed only.
+    "drillTorqueFaultDelayMs": null       // OPEN  Time outside the cutting torque band before a fault.
+  },
+  // Axis Z • ClearPath SDSK, ASG-Position with measured torque, 482 Hz HLFB
+  {
+    "v": 1, "id": 11, "cmd": "configSet", "revision": 1, "seq": 10, "section": "axis",
+    "axis": "z",                          // SET  Axis configured below. X feeds stock, Y and Z move the shared gantry.
+    "countsPerMm": 160,                   // VERIFY  Commanded motor steps per mm of actual linear travel.
+    "minPositionMm": null,                // OPEN  Minimum commanded coordinate. Legacy total span 17185 counts (107.406 mm). Locate both limits relative to new Z zero.
+    "maxPositionMm": null,                // OPEN  Highest allowed commanded coordinate on this axis.
+    "maxVelocityMmPerSec": 93.75,         // VERIFY  Legacy 15000 counts/s. Verify axis speed.
+    "maxAccelerationMmPerSec2": 6250,     // VERIFY  Maximum change in speed per second during normal motion.
+    "estopDecelerationMmPerSec2": 6250,   // VERIFY  Axis stop ramp programmed on the controller. The hardwired E-stop remains independent.
+    "maxJogVelocityMmPerSec": 0,          // VERIFY  Jog disabled pending verified travel limits and jog speed.
+    "minTorquePct": null,                 // OPEN  Lower signed HLFB torque threshold outside cutting feed.
+    "maxTorquePct": null,                 // OPEN  Upper signed HLFB torque threshold outside cutting feed.
+    "torqueFaultDelayMs": null,           // OPEN  Time outside the ordinary torque band before a fault.
+    "drillMinTorquePct": null,            // OPEN  Lower signed torque threshold on this axis during cutting feed only.
+    "drillMaxTorquePct": null,            // OPEN  Upper signed torque threshold on this axis during cutting feed only.
+    "drillTorqueFaultDelayMs": null       // OPEN  Time outside the cutting torque band before a fault.
+  },
+  // Clamp 1 • HIGH lowers, LOW raises, no position sensor
+  {
+    "v": 1, "id": 12, "cmd": "configSet", "revision": 1, "seq": 11, "section": "wheel",
+    "wheel": 1,                           // SET  Clamp wheel number, 1 through 4 in physical order.
+    "xMm": -265,                          // SET  Nominal CAD X of hard plastic wheel center.
+    "raiseTimeMs": 100,                   // VERIFY  Estimated lift time. Measure worst loaded lift including valve and CCIO delay.
+    "lowerTimeMs": 100,                   // VERIFY  Estimated lowering time. Check contact on every profile and at minimum pressure.
+    "safetyMarginMm": 30                  // SET  Buffer at both ends includes wheel contact. Verify handoffs and lift clearance.
+  },
+  // Clamp 2 • HIGH lowers, LOW raises, no position sensor
+  {
+    "v": 1, "id": 13, "cmd": "configSet", "revision": 1, "seq": 12, "section": "wheel",
+    "wheel": 2,                           // SET  Clamp wheel number, 1 through 4 in physical order.
+    "xMm": -75,                           // SET  Nominal CAD X of hard plastic wheel center.
+    "raiseTimeMs": 100,                   // VERIFY  Estimated lift time. Measure worst loaded lift including valve and CCIO delay.
+    "lowerTimeMs": 100,                   // VERIFY  Estimated lowering time. Check contact on every profile and at minimum pressure.
+    "safetyMarginMm": 30                  // SET  Buffer at both ends includes wheel contact. Verify handoffs and lift clearance.
+  },
+  // Clamp 3 • HIGH lowers, LOW raises, no position sensor
+  {
+    "v": 1, "id": 14, "cmd": "configSet", "revision": 1, "seq": 13, "section": "wheel",
+    "wheel": 3,                           // SET  Clamp wheel number, 1 through 4 in physical order.
+    "xMm": 55,                            // SET  Nominal CAD X of hard plastic wheel center.
+    "raiseTimeMs": 100,                   // VERIFY  Estimated lift time. Measure worst loaded lift including valve and CCIO delay.
+    "lowerTimeMs": 100,                   // VERIFY  Estimated lowering time. Check contact on every profile and at minimum pressure.
+    "safetyMarginMm": 30                  // SET  Buffer at both ends includes wheel contact. Verify handoffs and lift clearance.
+  },
+  // Clamp 4 • HIGH lowers, LOW raises, no position sensor
+  {
+    "v": 1, "id": 15, "cmd": "configSet", "revision": 1, "seq": 14, "section": "wheel",
+    "wheel": 4,                           // SET  Clamp wheel number, 1 through 4 in physical order.
+    "xMm": 245,                           // SET  Nominal CAD X of hard plastic wheel center.
+    "raiseTimeMs": 100,                   // VERIFY  Estimated lift time. Measure worst loaded lift including valve and CCIO delay.
+    "lowerTimeMs": 100,                   // VERIFY  Estimated lowering time. Check contact on every profile and at minimum pressure.
+    "safetyMarginMm": 30                  // SET  Buffer at both ends includes wheel contact. Verify handoffs and lift clearance.
+  },
+  // Spindle 1 • 48 V ER11 • 3.5 mm drill
+  {
+    "v": 1, "id": 16, "cmd": "configSet", "revision": 1, "seq": 15, "section": "tool",
+    "tool": 1,                            // SET  Spindle number. Settings below apply to its installed cutter.
+    "offsetXmm": null,                    // OPEN  Measure spindle center relative to spindle 2 along X.
+    "offsetYmm": null,                    // OPEN  Signed mounting correction added to each requested hole Y.
+    "offsetZmm": null,                    // OPEN  Signed spindle mounting correction added to tool-tip Z targets.
+    "toolLengthOffsetMm": null,           // OPEN  Signed correction from the reference cutter. Account for the legacy 25 mm exactly once.
+    "minRpm": null,                       // OPEN  Lowest permitted nonzero speed command for this spindle.
+    "maxRpm": 12000,                      // VERIFY  Nominal 10 V speed. Verify LOW pulse width, four-pulse formula and cutter rating.
+    "maxFeedMmPerSec": null,              // OPEN  Establish the cutter limit. Legacy spindle 1 drilled at 400 counts/s (2.5 mm/s).
+    "rpmTolerancePct": null,              // OPEN  Allowed percentage above or below requested RPM.
+    "spinupTimeoutMs": null,              // OPEN  Maximum wait for measured speed to reach the requested band.
+    "rpmFaultDelayMs": null,              // OPEN  Allowed continuous time outside the speed band once running.
+    "feedbackTimeoutMs": null,            // OPEN  Maximum age of a measured RPM sample before feedback is stale.
+    "coastTimeMs": null,                  // OPEN  Wait after disabling this spindle before actions requiring it to stop.
+    "alarmActiveHigh": null,              // OPEN  Record logical ClearCore reading with drive healthy and faulted. TRUE means HIGH on fault.
+    "reverseAllowed": false,              // VERIFY  Leave reverse test disabled until direction and cutter retention are verified.
+    "speedPointCount": 0                  // VERIFY  Provisional linear 0–20 mA speed command. Add measured RPM/current pairs after calibration.
+  },
+  // Spindle 2 • 120 V ER16 VFD • 3/8 inch carbide burr end mill
+  {
+    "v": 1, "id": 17, "cmd": "configSet", "revision": 1, "seq": 16, "section": "tool",
+    "tool": 2,                            // SET  Spindle number. Settings below apply to its installed cutter.
+    "offsetXmm": 0,                       // SET  Machine X origin by definition.
+    "offsetYmm": null,                    // OPEN  Signed mounting correction added to each requested hole Y.
+    "offsetZmm": null,                    // OPEN  Signed spindle mounting correction added to tool-tip Z targets.
+    "toolLengthOffsetMm": null,           // OPEN  Signed correction from the reference cutter. Account for the legacy 25 mm exactly once.
+    "minRpm": null,                       // OPEN  Lowest permitted nonzero speed command for this spindle.
+    "maxRpm": 24000,                      // VERIFY  Nominal 10 V speed. Verify A10 analog feedback and cutter rating.
+    "maxFeedMmPerSec": null,              // OPEN  Determine cutting feed limit for this cutter and operation.
+    "rpmTolerancePct": null,              // OPEN  Allowed percentage above or below requested RPM.
+    "spinupTimeoutMs": null,              // OPEN  Maximum wait for measured speed to reach the requested band.
+    "rpmFaultDelayMs": null,              // OPEN  Allowed continuous time outside the speed band once running.
+    "feedbackTimeoutMs": null,            // OPEN  Maximum age of a measured RPM sample before feedback is stale.
+    "coastTimeMs": null,                  // OPEN  Wait after disabling this spindle before actions requiring it to stop.
+    "alarmActiveHigh": null,              // OPEN  Record logical ClearCore reading with drive healthy and faulted. TRUE means HIGH on fault.
+    "reverseAllowed": false,              // VERIFY  Leave reverse test disabled until direction and cutter retention are verified.
+    "speedPointCount": 0                  // VERIFY  Provisional linear 0–20 mA speed command. Add measured RPM/current pairs after calibration.
+  },
+  // Spindle 3 • 48 V ER11 • 82° carbide countersink
+  {
+    "v": 1, "id": 18, "cmd": "configSet", "revision": 1, "seq": 17, "section": "tool",
+    "tool": 3,                            // SET  Spindle number. Settings below apply to its installed cutter.
+    "offsetXmm": null,                    // OPEN  Measure spindle center relative to spindle 2 along X.
+    "offsetYmm": null,                    // OPEN  Signed mounting correction added to each requested hole Y.
+    "offsetZmm": null,                    // OPEN  Signed spindle mounting correction added to tool-tip Z targets.
+    "toolLengthOffsetMm": null,           // OPEN  Signed correction from the reference cutter. Account for the legacy 25 mm exactly once.
+    "minRpm": null,                       // OPEN  Lowest permitted nonzero speed command for this spindle.
+    "maxRpm": 12000,                      // VERIFY  Nominal 10 V speed. Verify LOW pulse width, four-pulse formula and cutter rating.
+    "maxFeedMmPerSec": null,              // OPEN  Determine cutting feed limit for this cutter and operation.
+    "rpmTolerancePct": null,              // OPEN  Allowed percentage above or below requested RPM.
+    "spinupTimeoutMs": null,              // OPEN  Maximum wait for measured speed to reach the requested band.
+    "rpmFaultDelayMs": null,              // OPEN  Allowed continuous time outside the speed band once running.
+    "feedbackTimeoutMs": null,            // OPEN  Maximum age of a measured RPM sample before feedback is stale.
+    "coastTimeMs": null,                  // OPEN  Wait after disabling this spindle before actions requiring it to stop.
+    "alarmActiveHigh": null,              // OPEN  Record logical ClearCore reading with drive healthy and faulted. TRUE means HIGH on fault.
+    "reverseAllowed": false,              // VERIFY  Leave reverse test disabled until direction and cutter retention are verified.
+    "speedPointCount": 0                  // VERIFY  Provisional linear 0–20 mA speed command. Add measured RPM/current pairs after calibration.
+  },
+  // Historical gauge pair • legacy-runtime.ino.txt lines 757–770
+  {
+    "v": 1, "id": 19, "cmd": "configSet", "revision": 1, "seq": 18, "section": "pressurePoint",
+    "inputMv": 4500,                      // VERIFY  Manifold sensor voltage in mV at the calibration point.
+    "pressurePsi": 30                     // VERIFY  Gauge pressure measured at that voltage, in psi.
+  },
+  // Historical gauge pair • legacy-runtime.ino.txt lines 757–770
+  {
+    "v": 1, "id": 20, "cmd": "configSet", "revision": 1, "seq": 19, "section": "pressurePoint",
+    "inputMv": 7100,                      // VERIFY  Manifold sensor voltage in mV at the calibration point.
+    "pressurePsi": 60                     // VERIFY  Gauge pressure measured at that voltage, in psi.
+  },
+  // Historical gauge pair • legacy-runtime.ino.txt lines 757–770
+  {
+    "v": 1, "id": 21, "cmd": "configSet", "revision": 1, "seq": 20, "section": "pressurePoint",
+    "inputMv": 9800,                      // VERIFY  Manifold sensor voltage in mV at the calibration point.
+    "pressurePsi": 100                    // VERIFY  Gauge pressure measured at that voltage, in psi.
+  },
+  // frame • one cut pair per record, positive slope puts the top farther right
+  {
+    "v": 1, "id": 22, "cmd": "configSet", "revision": 1, "seq": 21, "section": "layout",
+    "profile": "frame",                   // SET  Cross section used to select these clamp and beam corrections.
+    "heightMm": 61,                       // VERIFY  Clamp contact height above support rollers. Other profile features may extend higher.
+    "overallHeightMm": 68.5,              // VERIFY  Highest profile feature above roller zero. Straight-cut beam references use this height and the end angles.
+    "minLengthMm": 400,                   // SET  Shortest permitted tip-to-tip length for this profile and cut pair.
+    "maxLengthMm": null,                  // OPEN  Longest supported tip-to-tip stock. The drawing slider is not a machine limit.
+    "requiredDrillMask": null,            // OPEN  Specify wheels required during cutting. Add 1, 2, 4, 8 for wheels 1–4 respectively.
+    "leadingAngleDeg": 45,                // VERIFY  Entering end from square. Confirm orientation in the machine.
+    "trailingAngleDeg": -45,               // VERIFY  Last end from square. Confirm orientation in the machine.
+    "lead1Mm": null,                      // OPEN  Unsupported length from the leading tip to usable contact for wheel 1.
+    "lead2Mm": null,                      // OPEN  Unsupported length from the leading tip to usable contact for wheel 2.
+    "lead3Mm": null,                      // OPEN  Unsupported length from the leading tip to usable contact for wheel 3.
+    "lead4Mm": null,                      // OPEN  Unsupported length from the leading tip to usable contact for wheel 4.
+    "tail1Mm": null,                      // OPEN  Unsupported length from the trailing tip to usable contact for wheel 1.
+    "tail2Mm": null,                      // OPEN  Unsupported length from the trailing tip to usable contact for wheel 2.
+    "tail3Mm": null,                      // OPEN  Unsupported length from the trailing tip to usable contact for wheel 3.
+    "tail4Mm": null                       // OPEN  Unsupported length from the trailing tip to usable contact for wheel 4.
+  },
+  // mullion • one cut pair per record, positive slope puts the top farther right
+  {
+    "v": 1, "id": 23, "cmd": "configSet", "revision": 1, "seq": 22, "section": "layout",
+    "profile": "mullion",                 // SET  Cross section used to select these clamp and beam corrections.
+    "heightMm": 52,                       // VERIFY  Clamp contact height above support rollers. Other profile features may extend higher.
+    "overallHeightMm": 77.7,              // VERIFY  Highest profile feature above roller zero. Straight-cut beam references use this height and the end angles.
+    "minLengthMm": 350,                   // SET  Shortest permitted tip-to-tip length for this profile and cut pair.
+    "maxLengthMm": null,                  // OPEN  Longest supported tip-to-tip stock. The drawing slider is not a machine limit.
+    "requiredDrillMask": null,            // OPEN  Specify wheels required during cutting. Add 1, 2, 4, 8 for wheels 1–4 respectively.
+    "leadingAngleDeg": 0,                 // VERIFY  Entering end from square. Confirm orientation in the machine.
+    "trailingAngleDeg": 0,                // VERIFY  Last end from square. Confirm orientation in the machine.
+    "lead1Mm": null,                      // OPEN  Unsupported length from the leading tip to usable contact for wheel 1.
+    "lead2Mm": null,                      // OPEN  Unsupported length from the leading tip to usable contact for wheel 2.
+    "lead3Mm": null,                      // OPEN  Unsupported length from the leading tip to usable contact for wheel 3.
+    "lead4Mm": null,                      // OPEN  Unsupported length from the leading tip to usable contact for wheel 4.
+    "tail1Mm": null,                      // OPEN  Unsupported length from the trailing tip to usable contact for wheel 1.
+    "tail2Mm": null,                      // OPEN  Unsupported length from the trailing tip to usable contact for wheel 2.
+    "tail3Mm": null,                      // OPEN  Unsupported length from the trailing tip to usable contact for wheel 3.
+    "tail4Mm": null                       // OPEN  Unsupported length from the trailing tip to usable contact for wheel 4.
+  },
+  // sash • one cut pair per record, positive slope puts the top farther right
+  {
+    "v": 1, "id": 24, "cmd": "configSet", "revision": 1, "seq": 23, "section": "layout",
+    "profile": "sash",                    // SET  Cross section used to select these clamp and beam corrections.
+    "heightMm": 52,                       // VERIFY  Clamp contact height above support rollers. Other profile features may extend higher.
+    "overallHeightMm": 79,                // VERIFY  Highest profile feature above roller zero. Straight-cut beam references use this height and the end angles.
+    "minLengthMm": 450,                   // SET  Shortest permitted tip-to-tip length for this profile and cut pair.
+    "maxLengthMm": null,                  // OPEN  Longest supported tip-to-tip stock. The drawing slider is not a machine limit.
+    "requiredDrillMask": null,            // OPEN  Specify wheels required during cutting. Add 1, 2, 4, 8 for wheels 1–4 respectively.
+    "leadingAngleDeg": -45,               // VERIFY  Entering end from square. Confirm orientation in the machine.
+    "trailingAngleDeg": 45,                // VERIFY  Last end from square. Confirm orientation in the machine.
+    "lead1Mm": null,                      // OPEN  Unsupported length from the leading tip to usable contact for wheel 1.
+    "lead2Mm": null,                      // OPEN  Unsupported length from the leading tip to usable contact for wheel 2.
+    "lead3Mm": null,                      // OPEN  Unsupported length from the leading tip to usable contact for wheel 3.
+    "lead4Mm": null,                      // OPEN  Unsupported length from the leading tip to usable contact for wheel 4.
+    "tail1Mm": null,                      // OPEN  Unsupported length from the trailing tip to usable contact for wheel 1.
+    "tail2Mm": null,                      // OPEN  Unsupported length from the trailing tip to usable contact for wheel 2.
+    "tail3Mm": null,                      // OPEN  Unsupported length from the trailing tip to usable contact for wheel 3.
+    "tail4Mm": null                       // OPEN  Unsupported length from the trailing tip to usable contact for wheel 4.
+  },
+  // doorSash • one cut pair per record, positive slope puts the top farther right
+  {
+    "v": 1, "id": 25, "cmd": "configSet", "revision": 1, "seq": 24, "section": "layout",
+    "profile": "doorSash",                // SET  Cross section used to select these clamp and beam corrections.
+    "heightMm": 69,                       // VERIFY  Clamp contact height above support rollers. Other profile features may extend higher.
+    "overallHeightMm": 94.4,              // VERIFY  Highest profile feature above roller zero. Straight-cut beam references use this height and the end angles.
+    "minLengthMm": 500,                   // SET  Shortest permitted tip-to-tip length for this profile and cut pair.
+    "maxLengthMm": null,                  // OPEN  Longest supported tip-to-tip stock. The drawing slider is not a machine limit.
+    "requiredDrillMask": null,            // OPEN  Specify wheels required during cutting. Add 1, 2, 4, 8 for wheels 1–4 respectively.
+    "leadingAngleDeg": -45,               // SET  Door sash enters long face down, like regular sash.
+    "trailingAngleDeg": 45,               // SET  Opposite miter, trailing tip at roller height.
+    "lead1Mm": null,                      // OPEN  Unsupported length from the leading tip to usable contact for wheel 1.
+    "lead2Mm": null,                      // OPEN  Unsupported length from the leading tip to usable contact for wheel 2.
+    "lead3Mm": null,                      // OPEN  Unsupported length from the leading tip to usable contact for wheel 3.
+    "lead4Mm": null,                      // OPEN  Unsupported length from the leading tip to usable contact for wheel 4.
+    "tail1Mm": null,                      // OPEN  Unsupported length from the trailing tip to usable contact for wheel 1.
+    "tail2Mm": null,                      // OPEN  Unsupported length from the trailing tip to usable contact for wheel 2.
+    "tail3Mm": null,                      // OPEN  Unsupported length from the trailing tip to usable contact for wheel 3.
+    "tail4Mm": null                       // OPEN  Unsupported length from the trailing tip to usable contact for wheel 4.
+  },
+  // End • review every VERIFY and OPEN item before commissioning
+  {
+    "v": 1, "id": 26, "cmd": "configCommit", "revision": 1
+  }
+]

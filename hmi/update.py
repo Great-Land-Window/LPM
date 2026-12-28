@@ -1,0 +1,94 @@
+"""Update a Fedora installation from its original Git checkout."""
+import fcntl
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+APP = Path(os.getenv("XDG_DATA_HOME") or Path.home() / ".local/share") / "lpm"
+
+
+def git(*args):
+    return subprocess.check_output(["git", *args], cwd=ROOT, text=True).strip()
+
+
+def clean_revision():
+    if Path(git("rev-parse", "--show-toplevel")).resolve() != ROOT:
+        raise SystemExit("Expected the LPM repository root")
+    if git("status", "--porcelain", "--untracked-files=all"):
+        raise SystemExit("Local changes found. Preserve them and use a clean checkout.")
+    return git("rev-parse", "HEAD")
+
+
+def publish(binary, revision):
+    # Keep Python modules and the Qt executable together across upgrades.
+    releases = APP / "releases"
+    releases.mkdir(parents=True, exist_ok=True)
+    dest = Path(tempfile.mkdtemp(prefix=revision[:12]+"-", dir=releases))
+    for package in ("simulator", "lpm_api"):
+        folder = dest / package
+        folder.mkdir()
+        for file in (ROOT / package).glob("*.py"):
+            shutil.copy2(file, folder)
+    shutil.copy2(ROOT / "simulator/fixture.json", dest / "simulator")
+    (dest / "hmi").mkdir()
+    shutil.copy2(ROOT / "hmi/launcher.py", dest / "hmi")
+    (dest / "hmi/__init__.py").touch()
+    shutil.copy2(binary, dest / "lpm-hmi")
+    (dest / "revision").write_text(revision+"\n")
+    current = APP / "current"
+    if current.is_symlink():
+        previous = dest / "old"
+        previous.symlink_to(current.resolve(strict=True))
+        previous.replace(APP / "previous")
+    link = dest / "new"
+    link.symlink_to(dest)
+    link.replace(current)
+
+
+def rebuild(revision):
+    with tempfile.TemporaryDirectory(prefix="lpm-build-") as build:
+        for command in (
+            ["cmake", "-S", "hmi", "-B", build, "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_TESTING=ON"],
+            ["cmake", "--build", build, "--parallel", "4"],
+            ["ctest", "--test-dir", build, "--output-on-failure", "--no-tests=error", "--parallel", "3"],
+            [sys.executable, "-m", "unittest", "hmi.test_update"],
+            [sys.executable, "-m", "unittest", "discover", "-s", "simulator/tests", "-t", "."],
+        ):
+            subprocess.run(command, cwd=ROOT, check=True)
+        if clean_revision() != revision:
+            raise SystemExit("Checkout changed during the build")
+        publish(Path(build) / "lpm-hmi", revision)
+
+
+def update():
+    if not (APP / "current").is_symlink():
+        raise SystemExit("Run hmi/install-fedora.py once to enable updates")
+    with (APP / "session.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise SystemExit("Close all LPM windows and other updaters before updating.")
+        old = clean_revision()
+        upstream = git("rev-parse", "--abbrev-ref", "@{upstream}")
+        print(f"Checkout {old} tracking {upstream}", flush=True)
+        subprocess.run(["git", "pull", "--ff-only", "--no-rebase", "--no-autostash"],
+                       cwd=ROOT, check=True)
+        new = clean_revision()
+        if new != git("rev-parse", "@{upstream}"):
+            raise SystemExit("Local commits differ from upstream. Installation unchanged.")
+        print(f"Building {new}", flush=True)
+        # Run the build recipe from the newly pulled revision under the same lock.
+        subprocess.run([sys.executable, "-c", "from update import rebuild; import sys; rebuild(sys.argv[1])", new],
+                       cwd=ROOT / "hmi", check=True)
+        print(f"Installed {new}. Open LPM Simulator to verify.")
+
+
+if __name__ == "__main__":
+    try:
+        update()
+    except (OSError, subprocess.CalledProcessError) as error:
+        sys.exit(f"Update stopped. The installed build is unchanged. Check the output above.\n{error}")
