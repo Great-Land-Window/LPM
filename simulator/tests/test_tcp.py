@@ -1,5 +1,6 @@
 """Exercise the actual stream, including framing, timers and reconnection."""
 import asyncio
+from pathlib import Path
 from contextlib import redirect_stdout
 from io import StringIO
 import unittest
@@ -67,6 +68,26 @@ class TcpTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.response())["result"], "complete")
         self.assertFalse((await self.receive())["indicator"]["buzzer"])
 
+    async def test_schema2_job(self):
+        self.server.machine.stock_mm = 500
+        for line in Path(__file__).with_name("schema2.ndjson").read_bytes().splitlines():
+            self.writer.write(line + b"\n")
+            reply = await self.response()
+            self.assertEqual(reply["id"], decode(line)["id"])
+            self.assertEqual(reply["result"], "complete", reply)
+        self.assertTrue(reply["commissioned"])
+        for rid, cmd, params in [
+                (28, "startup", {}),
+                (29, "loadAndMeasure", dict(profile="sash", leadingAngleDeg=0, trailingAngleDeg=0)),
+                (30, "drill", dict(HOLE, expectedLengthMm=500, tool=1, spindleRpm=9000, feedMmPerSec=10))]:
+            self.writer.write(encode(dict(v=1, id=rid, cmd=cmd, **params)))
+            self.assertEqual((await self.response())["result"], "accepted")
+            self.assertEqual((await self.response())["result"], "complete")
+            if cmd == "startup":
+                self.assertEqual(self.server.machine.pos["z"], -5)
+        self.writer.write(encode(dict(v=1, id=31, cmd="getPosition")))
+        self.assertEqual((await self.response())["commandedMm"]["z"], HOLE["zStartMm"] + .5)
+
     async def test_invalid_then_valid(self):
         self.writer.write(b'nope\n{"v":2,"id":1,"cmd":"startup"}\n'
                           b'{"v":1,"id":1,"cmd":"startup"}\n{"v":1,"id":2,"cmd":"getPosition"}\n')
@@ -101,7 +122,9 @@ class TcpTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue((await self.receive())["pausePending"])
         self.writer.write(encode(dict(v=1, id=1, cmd="getPosition")))
         self.assertEqual((await self.response())["id"], 1)
-        for _ in range(7):
+        # Phase transitions add snapshots between heartbeats.
+        deadline = asyncio.get_running_loop().time() + 7
+        while asyncio.get_running_loop().time() < deadline:
             state = await self.receive()
             self.assertEqual(state["type"], "status")
             if state["state"] == "paused":

@@ -71,8 +71,35 @@ independent position sensor, pressure calibration or hardware verification.
 This service is for testing messages, application state and operator choices.
 It does not run the embedded firmware. The separate
 [controller tests](../controller/README.md#tests-and-build) exercise firmware
-logic with fake hardware. Guided calibration and the production Ethernet
-adapter remain future work.
+logic with fake hardware. Touch-off increments exercise the protocol only.
+They do not model cutter contact or validate a physical path.
+
+## API integration scenarios
+
+- Start `python3 -m simulator --empty`, configure, start up and request
+  loading. After the default 60 s the original request remains pending.
+  Type `feed ready` in the server terminal and press Resume in the client.
+  Only Resume restarts the simulated feed. Use `feed empty` for another
+  timeout. Use `beam blocked` and `beam clear` to test blocked restart.
+- Send [the synthetic configuration](tests/schema2.ndjson) one line at a
+  time on a fresh connection. Expect revision 2 and synthetic approval.
+  Use `--locked` for uncommissioned replies and blocked startup. For a
+  matching job use `--length-mm 500`, sash and two square ends. Schema 2
+  advertises continuous X feed. It ignores legacy numeric X travel bounds
+  and requires Y/Z bounds. It also sets jog limits, speeds, layouts, tool offsets, spindle
+  settings and shared park. The fixture-only configure workflow remains
+  available. Approval in this process has no physical authority.
+- With an unused measured square load, try a relative move of 0.5 mm
+  at 1 mm/s with tool and loadId, then getPosition. After the first step
+  only calibration increments and ejection are available for that stock.
+- For an unloaded spindle test, wait for simulated spin-up and supply
+  spindleTest=true on each jogStart. Either stop ends the pair.
+- Type `io 10?0 011` to display C1–C4 and B1–B3. Use 1 for down/blocked,
+  0 for up/clear and ? for unknown. This affects display only. Use
+  `io auto` to restore the Qt geometry estimate. Faults mask both arrays.
+- Cancel during drilling finishes the hole and requires Eject. Cancel at
+  rest with stock also requires Eject. An interrupted non-drilling
+  stock operation instead loses tracking and requires recovery.
 
 ## Tests
 
@@ -82,3 +109,17 @@ python3 -m unittest discover -v -s simulator/tests -t .
 
 The TCP suite uses ephemeral loopback ports. For just the deterministic
 machine and contract tests, run `python3 -m unittest simulator.tests.test_machine`.
+
+## Commissioning diagnostics
+
+Run `python3 -m simulator --bench` for a read-only simulated endpoint or
+use `--diagnostics` for synthetic samples alongside normal simulator actions.
+Both identify as simulator. Use `python3 -m lpm_api.check --bench --diagnostics`
+in a second terminal for the bench case. Release the single connection before
+starting another client. The checker prints one line per frame and the raw
+diagnostic object when present. See [acceptance steps](../docs/commissioning.md).
+
+Local inputs `mv 4500`, `ccio up`, `ccio down` and `alarms 01?` change
+display samples only. Use ? for unknown. These are independent of simulated
+pressure in psi and fault handling. The simulated E-stop uses provisional
+active-low interpretation. Restart to reset simulated state.

@@ -142,6 +142,45 @@ class MachineTests(unittest.TestCase):
         self.assertEqual(self.advance(2)[0]["reason"], "STOCK_LIMIT")
         self.assertEqual(self.m.fault, "STOCK_LIMIT")
 
+    def test_drill_preview_follows_tip_to_depth_and_back(self):
+        self.ready()
+        self.assertEqual(self.m.status()["commandedMm"]["z"], -5)
+        self.load()
+        self.check("drill", "accepted", **HOLE)
+        self.advance(2.5)
+        self.assertEqual(self.m.status()["zMotion"],
+                         dict(velocityMmPerSec=HOLE["feedMmPerSec"], targetZmm=HOLE["zStopMm"]))
+        self.advance(self.m.started + self.m.phase.seconds - self.m.now + .01)
+        retract = self.m.status()["zMotion"]
+        self.assertLess(retract["velocityMmPerSec"], 0)
+        self.assertEqual(retract["targetZmm"], HOLE["zStartMm"])
+        self.advance(1)
+        self.assertNotIn("zMotion", self.m.status())
+        self.assertEqual(self.m.status()["commandedMm"]["z"], HOLE["zStartMm"])
+
+    def test_preview_motion_is_signed_and_hides_unmeasured_target(self):
+        self.ready()
+        self.check("loadAndMeasure", "accepted", **LOAD)
+        self.assertNotIn("linealMotion", self.m.status())
+        self.advance(.75)
+        speed = self.m.cfg["axes"]["x"]["speedMmPerSec"]
+        self.assertEqual(self.m.status()["linealMotion"],
+                         dict(velocityMmPerSec=speed, targetLeadingXmm=None))
+        self.advance(3)
+        self.assertNotIn("linealMotion", self.m.status())
+        self.check("drill", "accepted", **HOLE)
+        self.advance(.5)
+        self.assertEqual(self.m.status()["linealMotion"],
+                         dict(velocityMmPerSec=-speed, targetLeadingXmm=HOLE["xMm"]))
+        self.advance(2)
+        self.assertNotIn("linealMotion", self.m.status())
+        self.advance(3)
+        self.check("eject", "accepted", loadId=1)
+        self.advance(.2)
+        self.assertEqual(self.m.status()["linealMotion"]["velocityMmPerSec"], speed)
+        self.advance(4)
+        self.assertNotIn("linealMotion", self.m.status())
+
     def test_pause_and_resume(self):
         self.ready()
         self.load()
@@ -219,11 +258,11 @@ class MachineTests(unittest.TestCase):
         self.load()
         self.check("drill", "accepted", **HOLE)
         self.check("pause", "accepted")
-        events = self.ask("cancel")
-        self.assertEqual([e["result"] for e in events if "id" in e],
-                         ["cancelled", "cancelled", "complete"])
-        self.assertEqual(self.m.fault, "INTERRUPTED")
+        self.check("cancel", "accepted")
         self.m.set_inputs(pressure=30)
+        events = self.m.take_events()
+        self.assertEqual([e["result"] for e in events if "id" in e], ["failed"]*3)
+        self.assertEqual(self.m.fault, "LOW_PRESSURE")
         self.check("acknowledge", "CAUSE_ACTIVE")
         self.m.set_inputs(pressure=50)
         self.check("acknowledge")

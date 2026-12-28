@@ -77,13 +77,18 @@ def choice(value, values):
 # Required and optional fields, in addition to v/id/cmd. State-specific
 # requirements and limits are checked by the machine before accepting work.
 FIELDS = {
+    "configStatus": ("", ""),
+    "configBegin": ("revision schemaVersion layoutCount pressurePointCount", ""),
+    "configSet": ("revision seq section", ""),
+    "configCommit": ("revision", ""),
+    "configAbort": ("revision", ""),
     "configure": ("revision", "lengthToleranceMm spindleIdleMs"),
     "startup": ("", ""),
-    "loadAndMeasure": ("profile leadingAngleDeg trailingAngleDeg", ""),
+    "loadAndMeasure": ("profile leadingAngleDeg trailingAngleDeg", "expectedLengthMm"),
     "findEnd": ("end", ""),
     "getPosition": ("", ""),
-    "move": ("axis", "positionMm deltaMm speedMmPerSec"),
-    "jogStart": ("axis velocityMmPerSec", ""),
+    "move": ("axis", "positionMm deltaMm speedMmPerSec loadId tool"),
+    "jogStart": ("axis velocityMmPerSec", "spindleTest"),
     "jogStop": ("", ""),
     "spindle": ("tool rpm", "direction"),
     "indicator": ("", "red yellow green beepMs pulse onMs offMs count stopPulse"),
@@ -104,6 +109,11 @@ def validate(msg):
     require(isinstance(cmd, str) and cmd in FIELDS, "UNKNOWN_COMMAND")
     params = {k: v for k, v in msg.items() if k not in ("v", "id", "cmd")}
     required, optional = (set(words.split()) for words in FIELDS[cmd])
+    if cmd == "configSet":
+        require(required <= params.keys() and type(params["section"]) is str)
+        number(params["revision"], 1, MAX_ID, integer=True)
+        number(params["seq"], 1, MAX_ID, integer=True)
+        return cmd, params  # exact section fields checked against staging cursor
     require(required <= params.keys() <= required | optional)
     if "axis" in params:
         params["axis"] = choice(params["axis"], ("x", "y", "z", "X", "Y", "Z")).lower()
@@ -115,6 +125,10 @@ def validate(msg):
         number(params.get("spindleIdleMs", 10000), 1, 600000, integer=True)
     elif cmd == "move":
         require(("positionMm" in params) != ("deltaMm" in params))
+        if "loadId" in params or "tool" in params:
+            require({"loadId", "tool", "deltaMm", "speedMmPerSec"} <= params.keys())
+    elif cmd == "jogStart":
+        require(type(params.get("spindleTest", False)) is bool)
     elif cmd == "findEnd":
         choice(params["end"], ("leading", "trailing"))
     elif cmd == "indicator":
@@ -139,6 +153,8 @@ def validate(msg):
         if "direction" in params or params["rpm"] != 0:
             choice(params.get("direction"), ("cw", "ccw"))
     elif cmd == "loadAndMeasure":
+        if "expectedLengthMm" in params:
+            number(params["expectedLengthMm"], 0.001, 2147483.647)
         choice(params["profile"], ("frame", "sash", "doorSash", "mullion"))
         for key in ("leadingAngleDeg", "trailingAngleDeg"):
             require(-90 < number(params[key], -90, 90) < 90, "OUT_OF_RANGE")

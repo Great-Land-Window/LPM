@@ -81,6 +81,76 @@ The production LPM sketch remains separate.
   latency under backpressure before integrating with motion. The installed
   ClearCore 1.7.1 Send implementation can wait up to 5 ms on its send queue.
 
+## Firmware version reporting
+
+Read the initial status on connection. Every following status repeats these
+top-level fields, including faults and reconnects. Example development build:
+
+    "v": 1, "source": "clearcore",
+    "firmwareVersion": "0.0.0-dev",
+    "firmwareBuild": "local-Dec 27 2026-10:15:00",
+    "configSchemaVersion": 2
+
+- `v` is the active Ethernet protocol version. No separate query or negotiation.
+- `firmwareVersion` is the application version string. `firmwareBuild` is
+  an opaque build identifier. The development fallback uses compiler-local
+  date/time and is neither a unique source identifier nor a release.
+- `configSchemaVersion` is the supported transfer schema, independent of
+  the applied revision, configuration approval and homing. Read-only bench
+  endpoints report null. Simulators report null for both firmware strings
+  and identify themselves with source simulator.
+- Older endpoints may omit all three fields. Display unknown and discard
+  earlier identity on disconnect. Keep monitoring available. Do not infer
+  update compatibility from missing values, a local build or version ordering.
+  Match the release's declared API/schema requirements and check individual
+  capabilities via configStatus. Never infer permission to move from a version.
+
+## Commissioning diagnostics v1
+
+Receive-only extension. Available in the simulator with `--bench` or
+`--diagnostics`. Hardware publication and Qt rendering are pending. See
+[commissioning checklist](commissioning.md). No new commands. Append this
+optional member to the existing initial, periodic and event status frames.
+The nested version identifies the sample layout independently of API v1.
+
+    "diagnostics": {
+      "v": 1,
+      "estopInput": true,
+      "pressureMv": 4500,
+      "ccioCount": 2,
+      "ccioLink": true,
+      "spindleAlarmInput": [false, false, null],
+      "motorEnabled": [false, false, false],
+      "motorAlert": [null, null, null],
+      "hlfbAsserted": [null, null, null]
+    }
+
+Use top-level sampleTimeMs for the snapshot. In v1 include all listed
+members. Unavailable, invalid or stale samples use null individually.
+Missing object or unsupported version means no extended display. Clear
+cached readings on disconnect, stale link or loss of a field. Consumers
+ignore unknown additional keys. Preserve the 4096-byte frame limit.
+
+| Field | Interpretation |
+| --- | --- |
+| estopInput | Boolean IO3 digitalRead value before application inversion. Display beside interpreted top-level estop. Polarity provisional. |
+| pressureMv | Nonnegative integer A12 millivolts before calibration. Use top-level pressurePsi only when available. |
+| ccioCount | Nonnegative integer count at last discovery, zero if none discovered, null before discovery. |
+| ccioLink | Boolean current link health. A historical count does not imply live communication. |
+| spindleAlarmInput | Three logical digitalRead booleans, S1–S3. No assumption about drive alarm polarity. |
+| motorEnabled | Three requested enable booleans, X/Y/Z. No implication of drive readiness. |
+| motorAlert | Three drive alert booleans, X/Y/Z. |
+| hlfbAsserted | Three bools in X/Y/Z order for asserted/deasserted HLFB. Unknown or PWM-only samples use null. |
+
+Reuse top-level beamBlocked, clampCommandedDown, spindleRpm, axes,
+indicator, fault and recoveryRequired. Keep all existing masking rules.
+The publisher reads already available inputs and cached state. It must
+never pulse outputs, enable drives, start emitters, reset alerts or initiate
+discovery in response to a connection. The readOnly flag describes the
+endpoint. It is independent of diagnostics availability. A monitor cannot
+change the firmware's power-up behavior. No automatic fault acknowledgement.
+Verify polarity, mapping, freshness and actual timing separately.
+
 ## Wire format
 
 - One UTF-8 JSON object per line. Send LF. Accept CRLF. TCP reads can contain
@@ -142,6 +212,94 @@ A fault fails both outstanding requests. The independent physical E-stop
 and local faults take precedence over any pending action.
 See [safety notes](safety.md#ethernet-interruptions).
 
+### Empty loading timeout
+
+ClearCore holds an empty feed when the initial beam 1 wait expires.
+It stops X and immediately reports `state="paused"`, `phase="awaitStock"`,
+the original `activeId`, null `loadId` and no fault. Keep the original
+`loadAndMeasure` pending. A pending operator Pause completes on this hold.
+Display **Resume will restart feed wheels**. Do not issue an automatic retry.
+
+On that same connection, operator `resume` returns `complete` and restarts
+the empty-path checks and feed with the same profile and cuts and a fresh
+loading window. Require all beams clear, axes ready, adequate pressure and
+normal interlocks. A blocked path gives CAUSE_ACTIVE. Successful measurement
+completes the original load ID with the usual fields. Repeated timeouts hold
+again. Cancel closes the request as cancelled without a motion fault.
+A disconnect while already held discards the retry and request ID. After
+reconnect the machine remains paused with null phase and activeId. Resume
+then only clears the hold and the operator must request a new load.
+
+### Standalone spindle test jog
+
+ClearCore accepts optional boolean `spindleTest` on `jogStart`. The default
+is false. Only use true for an explicit unloaded test, on every lease
+refresh. A separately requested standalone spindle must already be enabled
+and reporting fresh in-band RPM. No spindle start, retune, tool switch,
+fixed move or guided touch-off is allowed during this hold. Normal jog
+limits and the 500 ms lease apply. Stopping either command ends both,
+including on lease expiry, spindle idle expiry, Pause, cancel, disconnect
+or fault. Resume never restores the test. The simulator models readiness after its synthetic spin-up interval.
+Qt uses dedicated test controls and requires the advertised spindle test jog feature.
+
+### Square-stick touch-off (ClearCore extension)
+
+Use a dedicated `loadAndMeasure` with both signed angles zero and a reviewed
+square layout. Confirm the actual test stick has square ends. For one
+operator-requested increment, extend a relative `move` with both `loadId`
+and `tool`. Require `axis`, nonzero `deltaMm` and positive `speedMmPerSec`.
+The tool number identifies the cutter for clearance review only. Never issue
+a spindle command. The controller responds `accepted`, then `complete`.
+Wait for completion and request `getPosition` for each operator-confirmed
+touch. Use the tracked tip for X and commanded Y/Z coordinates in mm.
+
+Require an unused measured load, normal interlocks, stopped drives after
+coast, seated supports and a locally reviewed incremental path. The stock
+build has no approval callback and rejects these moves with NOT_CONFIGURED.
+Neither ordinary manual moves nor test jogs acquire loaded motion privileges.
+The first approved increment reserves the load for calibration until ejection
+or tracking loss. Do not drill or re-reference it. Operator Pause holds after
+one increment. Interrupting a step by Cancel, fault or disconnect invalidates
+tracking. No automatic repeat, torque search or live offset write.
+See [touch-off workflow](tool-touch-off.md). The simulator accepts synthetic steps up to 1 mm at 1 mm/s by default. Qt captures two operator-confirmed touches per axis for offline review.
+
+### Cancel and loaded stock
+
+Both endpoints treat Cancel during an accepted drill as **finish this hole and
+end the job**. Immediately stop scheduling new holes in the HMI. Return
+`accepted` for Cancel. While `cancelPending` is true, finish the accepted
+cycle through retraction to its requested Z start, subject to all local
+interlocks. Disable the spindle, retain the measured load and enter an
+eject-only hold. Send `complete` for the drill, any previously accepted Pause,
+then Cancel, in that order. Count the hole once. Do not queue another one.
+Duplicate Cancel during this interval returns BUSY. Faults fail outstanding
+requests and invalidate tracking. Link loss keeps a pending cancellation
+in force. Reconnect using fresh status without replaying old requests.
+
+Both endpoints support Cancel after an operator Pause with measured stock
+at rest. Both also accept it between holes and disables a retained
+spindle. Keep the load ID and report `ejectRequired:true` until ejection or
+tracking loss. Reject production, Resume and manual motion with EJECT_REQUIRED.
+Position, status, indicators and applicable fault handling remain available.
+Eject requires an explicit request and retains normal Pause and fault handling.
+
+After a disconnect hold without a prior Cancel, Cancel returns PAUSED.
+Resume or Eject explicitly. During an empty retry use the rules above.
+Cancel during active loading, end finding, ejection or a loaded touch-off
+increment closes outstanding requests and latches INTERRUPTED, discarding
+tracking. ClearCore also interrupts startup. Local faults take priority.
+
+### Servo recovery on ClearCore
+
+An `acknowledge` completion means the controller accepted recovery. It may
+re-enable servos and cause motion. During return to position, status has
+`recovering:true`, `state:"paused"`, `homed:false`, null positions and no
+active request. The axis state moving indicates possible recovery motion,
+including the enabling interval. Issue no Resume, startup or positioning
+commands. They return BUSY. Wait for a fresh status with recovery finished,
+no fault and homed true. No job or stock reference is restored. A reboot
+requires configuration and startup. See [recovery criteria](safety.md#e-stop-and-recovery-intent).
+
 ### Which responses to expect
 
 | Command | Successful results |
@@ -152,7 +310,8 @@ See [safety notes](safety.md#ethernet-interruptions).
 | startup, move, eject, drill | accepted, then complete |
 | loadAndMeasure, findEnd | accepted, then complete with loadId and measuredLengthMm |
 | pause during a finite action | accepted, then complete after the action completes |
-| pause at rest, during jog or spindle test, resume, cancel, acknowledge, spindle, indicator, jogStart, jogStop | complete |
+| cancel during drill | accepted, then complete after the drill and any Pause |
+| pause at rest, during jog or spindle test, resume, other cancel, acknowledge, spindle, indicator, jogStart, jogStop | complete |
 
 For an output request, complete means the controller applied the request.
 A mast pattern, timed beep or leased jog can remain active. A jog refresh gets its own
@@ -163,11 +322,21 @@ requests with cancelled and reason CANCEL before completing the cancel request.
 ## Machine configuration transfer
 
 **API v1 extension, configuration schema 2.** Implemented in the main
-ClearCore sketch. The HMI, shared Python validator and simulator need to
-adopt these five commands. Existing commands and periodic status fields
+ClearCore sketch and loopback simulator. The simulator validates the
+transaction and synthetic limits. It does not certify controller-specific
+driver bounds, swept volumes, pressure calibration or clamp coverage. Existing commands and periodic status fields
 remain unchanged. The NUC stores the persistent calibration, verification
 evidence and revisions. ClearCore keeps only RAM copies. No machine
 fingerprint, SD file or automatic restart.
+
+### Optional controls
+
+A successful `configStatus` or `configCommit` can include a `features`
+object with boolean `spindleTestJog`, `mastPulse`, `touchOff`, `profileHeights`, `leadingTipX`, `continuousX`, `trackedEject` and `expectedLoadLength` keys.
+Omitted flags disable the respective Qt controls. These flags identify
+available protocols only. Commissioning, local path review, machine state,
+configured limits and interlocks still apply. A ClearCore build without a
+local touch review callback reports `touchOff:false`.
 
 ### HMI sequence and replies
 
@@ -234,7 +403,7 @@ coordinates, timings, limits and alarm polarities belong to fake devices.
 
 ### Required configSet records in transmission order
 
-All fields are mandatory. Omit no records except tables with count zero.
+Fields are required except for the [layout alternatives](#profile-heights) below. Omit no records except tables with count zero.
 Reject unknown fields, nulls, numeric strings, duplicate keys and non-finite
 numbers. Durations, IDs, indexes, counts of records, RPM, mV, direction sign,
 mask and RPM tolerance are integers. Enable flags, alarm polarity and reverse
@@ -249,17 +418,17 @@ Never transfer motor step positions.
 | --- | --- | --- |
 | 1 | general | lengthToleranceMm, spindleIdleMs, motionTimeoutMs, maxFeedMmPerSec, fullScaleCurrentMa, minimumPressureMv, minimumPressurePsi, enableIndicators, enableSpindleTest |
 | 2 | startup | yHomeOffsetMm, zHomeOffsetMm, zParkMm, zClearanceMm, startupTimeoutMs |
-| 3 | forward | loadingVelocityMmPerSec, forwardSlowVelocityMmPerSec, fineVelocityMmPerSec, backoffMm, backoffVelocityMmPerSec, forwardBeamOffsetMm, forwardReferenceMm, loadingTimeoutMs |
-| 4 | reverse | reverseStartMm, reverseFastVelocityMmPerSec, reverseSlowVelocityMmPerSec, reverseBeamOffsetMm, reverseReferenceMm, homingTimeoutMs |
-| 5 | eject | ejectVelocityMmPerSec, ejectAdvanceVelocityMmPerSec, ejectTimeoutMs |
+| 3 | forward | loadingVelocityMmPerSec, forwardSlowVelocityMmPerSec, fineVelocityMmPerSec, backoffMm, backoffVelocityMmPerSec, forwardBeamOffsetMm, loadingTimeoutMs |
+| 4 | reverse | reverseStartMm, reverseFastVelocityMmPerSec, reverseSlowVelocityMmPerSec, reverseBeamOffsetMm, homingTimeoutMs |
+| 5 | eject | ejectVelocityMmPerSec, ejectReleaseVelocityMmPerSec, ejectReleaseMarginMm, ejectTimeoutMs (see [tracked ejection](#tracked-ejection) for legacy form) |
 | 6 | geometry | drive1Xmm, drive2Xmm, drive3Xmm, drive4Xmm, beam1Xmm, beam1Zmm, beam2Xmm, beam2Zmm, beam3Xmm, beam3Zmm |
 | 7 | clamps | linealDirection, exitXmm, uncertaintyMm, maxTickMs |
-| 8–10 | axis | axis, countsPerMm, minPositionMm, maxPositionMm, maxVelocityMmPerSec, maxAccelerationMmPerSec2, estopDecelerationMmPerSec2, maxJogVelocityMmPerSec, minTorquePct, maxTorquePct, torqueFaultDelayMs, drillMinTorquePct, drillMaxTorquePct, drillTorqueFaultDelayMs |
-| 11–14 | wheel | wheel, xMm, raiseTimeMs, lowerTimeMs, halfFootprintMm, safetyMarginMm |
+| 8–10 | axis | axis, countsPerMm, minPositionMm (Y/Z), maxPositionMm (Y/Z), maxVelocityMmPerSec, maxAccelerationMmPerSec2, estopDecelerationMmPerSec2, maxJogVelocityMmPerSec, minTorquePct, maxTorquePct, torqueFaultDelayMs, drillMinTorquePct, drillMaxTorquePct, drillTorqueFaultDelayMs |
+| 11–14 | wheel | wheel, xMm, raiseTimeMs, lowerTimeMs, [halfFootprintMm], safetyMarginMm |
 | Next, per tool | tool | tool, offsetXmm, offsetYmm, offsetZmm, toolLengthOffsetMm, minRpm, maxRpm, maxFeedMmPerSec, rpmTolerancePct, spinupTimeoutMs, rpmFaultDelayMs, feedbackTimeoutMs, coastTimeMs, alarmActiveHigh, reverseAllowed, speedPointCount |
 | Immediately after its tool | speedPoint | tool, rpm, outputMa |
 | After all three tools | pressurePoint | inputMv, pressurePsi |
-| Last | layout | profile, heightMm, minLengthMm, maxLengthMm, requiredDrillMask, leadingAngleDeg, trailingAngleDeg, lead1Mm, lead2Mm, lead3Mm, lead4Mm, tail1Mm, tail2Mm, tail3Mm, tail4Mm, leadingAtBeam1Mm, trailingAtBeam1Mm, leadingAtBeam3Mm, trailingAtBeam2Mm |
+| Last | layout | profile, heightMm, [overallHeightMm], minLengthMm, maxLengthMm, requiredDrillMask, leadingAngleDeg, trailingAngleDeg, lead1Mm, lead2Mm, lead3Mm, lead4Mm, tail1Mm, tail2Mm, tail3Mm, tail4Mm, [leadingAtBeam1Mm, trailingAtBeam1Mm, leadingAtBeam3Mm, trailingAtBeam2Mm] |
 
 Send axes in lowercase x, y, z order, wheels 1 through 4, tools 1 through
 3, each followed by its own declared points. Then send the declared pressure
@@ -289,30 +458,28 @@ representable driver command. Zero jog limit disables jogging on that axis.
   pairs of 0–10000 mV and nonnegative psi. The threshold must be in the
   calibrated interval below its upper endpoint. Require both cutoffs and
   reject samples outside the curve. No pressure fault delay.
-- **Startup and end finding.** Y/Z home offsets are signed travel before
-  setting each reference to zero. Park is machine Z. Clearance is tool-tip
-  Z. Startup phase timeout exceeds 2000 ms. Homing phase timeout exceeds
+- **Startup and end finding.** Travel by yHomeOffsetMm from motor home
+  to Y zero at the drive roller edge. Roller tops define Z zero. At motor
+  home set Z to the negative of zHomeOffsetMm and move directly to park.
+  Keep both schema 2 fields for one shared park. Take the minimum of
+  negative zParkMm and every installed tool’s zClearanceMm + offsetZmm +
+  toolLengthOffsetMm. Require zClearanceMm ≤ −5. Round toward retraction
+  and check the resulting step against Z limits. The machine draft uses −5
+  for both settings. Startup phase timeout exceeds 2000 ms (draft 15000 ms). Homing phase timeout exceeds
   500 ms and applies to both ends. Send `loadingTimeoutMs` in 1–60000 ms, normally
   60000. Start at acceptance of `loadAndMeasure` and stop timing when
-  beam 1 acquires stock. Parking, X soft limits and interlocks still apply.
+  beam 1 acquires stock. Parking, feed speed limits and interlocks still apply.
   While seeking stock, beam 2 or 3 blocked before or in the same sample
-  as beam 1 faults with `BEAM_ORDER`. Expiry faults with `TIMEOUT`.
+  as beam 1 faults with `BEAM_ORDER`. Empty seek expiry enters the [retry hold](#empty-loading-timeout). Other motion timeouts remain faults.
   Both ends share the three settings in `forward`. Move by negative
   `backoffMm` at positive `backoffVelocityMmPerSec`, then creep forward at
   positive `fineVelocityMmPerSec`. Slow speeds must not exceed seek/fast
   speeds. Beam travel offsets are nonnegative. References and reverse
   start are signed X step-reference coordinates expressed in mm.
-- **Ejection.** Require measured length and a valid reference. Compute
-  the trailing tip from the tracked leading tip and measured length.
-  Move at up to `ejectVelocityMmPerSec` to the layout's trailing beam 2
-  coordinate plus uncertainty in the feed direction. Skip this leg when
-  already past that point. Require beam 2 clear, recalculate travel and
-  advance to `exitXmm` at up to `ejectAdvanceVelocityMmPerSec`. Require
-  0 < advance speed ≤ seek speed ≤ X maximum. Place the exit beyond the
-  last drive and the beam checkpoint. Round travel toward the exit to a
-  whole count within soft limits. Require all beams clear and all wheels
-  up by timer before completion. `ejectTimeoutMs` covers both legs.
-- **Axes.** Minimum below maximum. X speed ≤1500 mm/s. Jog speed ≤axis
+- **Ejection.** Require measured length and a valid reference. Place
+  `exitXmm` beyond the last drive and corrected beam 2 checkpoint plus
+  uncertainty in feed direction. See [tracked ejection](#tracked-ejection).
+- **Axes.** Y/Z minimum below maximum. X speed ≤1500 mm/s. Jog speed ≤axis
   maximum. Both torque bands are inclusive signed percentages in
   [−100,100] with minimum ≤maximum and independent positive delays.
   Use the drilling band on **each axis only during the issued cutting
@@ -322,7 +489,7 @@ representable driver command. Zero jog limit disables jogging on that axis.
   These software thresholds do not change drive settings.
 - **Tools.** Keep spindle mounting offsets and signed tool-length
   compensation separate. Machine Z target = requested tip Z + offsetZmm
-  + toolLengthOffsetMm, once for clearance, start, stop and retract.
+  + toolLengthOffsetMm, once for start, stop and retract. Apply the shared rule above for parking.
   Zero length correction means the reference tool. Do not send an
   unsigned protrusion without converting to the calibrated Z sign.
   Use positive minRpm ≤maxRpm. Current ceilings are 12000, 24000 and
@@ -337,22 +504,156 @@ representable driver command. Zero jog limit disables jogging on that axis.
   uses the same interpolation in thousandths of a psi. No extrapolation.
 - **Geometry and clamps.** Drive positions increase left to right and
   beam 2 is higher than beam 3. Direction ±1 relates motor X to machine
-  X. Use positive uncertainty and contact half-width, nonnegative margins
-  and measured valve times. Each wheel uses the larger measured raise/lower time.
+  X. Use positive uncertainty and measured valve times. On ClearCore,
+  omit `halfFootprintMm` when the positive safety margin includes hard
+  wheel contact. If supplied, the positive half-width adds to the
+  nonnegative margin. Older peers may still require the separate field. Each wheel uses the larger measured raise/lower time.
   That time plus the positive maximum loop interval must fit 60000 ms.
   Check wheel spacing, downstream exit, beam clearance and continuous
   handoff at the shortest supported length.
 - **Layouts.** One record per distinct profile and signed cut pair. Use
   frame, sash, mullion or doorSash. Both angles lie in [−89.999,89.999]°.
   Require positive height and minimum length, maximum ≥minimum, frame
-  minimum ≥400 mm and sash ≥330 mm. Mask 1–15 selects required seated
+  minimum ≥400 mm, sash ≥450 mm and doorSash ≥500 mm. Mask 1–15 selects required seated
   wheels, bit 0 = wheel 1. Each lead/tail inset is the unsupported
   distance from that tip at the numbered wheel, ≥0 and below the minimum
   length. Beam fields give the **absolute machine X of the outer tip**
-  at the named edge, including cut correction. Height documents the
-  profile. It cannot determine the contact geometry alone. Match
+  at the named edge, including cut correction. heightMm is the clamp
+  contact Z above the support rollers. A beam above this track can still
+  intersect the profile. Match
   `loadAndMeasure` exactly to a supplied layout. Never substitute a
   nearby angle, interpolate unverified profiles or skip measurement.
+
+### Profile heights
+
+When `features.profileHeights` is true, read the top-level `profileHeights`
+object in `configStatus` or a successful `configCommit`. It describes the
+last committed physical revision, including a locked image. Before the first
+commit it is empty. Only configured profiles appear. Example fragment
+
+```json
+{
+  "profileHeights": {
+    "frame": {"heightMm": 61, "overallHeightMm": 68.5},
+    "mullion": {"heightMm": 52, "overallHeightMm": 77.7},
+    "sash": {"heightMm": 52, "overallHeightMm": 79},
+    "doorSash": {"heightMm": 69, "overallHeightMm": 94.4}
+  }
+}
+```
+
+Label `heightMm` **Clamp contact height** and `overallHeightMm` **Overall
+height**. Both are measured from roller zero. Send edits through the normal
+full schema 2 transfer with a new revision. Use identical heights in every
+layout for a given profile. Require 0 < clamp height ≤ overall height and
+all beam Z coordinates within [0, overall height] when the latter is supplied.
+The NUC retains the settings across power cycles. Read back after commit.
+Staging or rejecting an update does not change the previous readback.
+
+- With both heights, omit all four beam event coordinates for straight cuts
+  or send all four surveyed values. A partial set is invalid. The explicit
+  set takes precedence and must be reviewed after geometry changes.
+- For automatic projection use Xtip = Xbeam + (Ztip − Zbeam) tan θ.
+  Positive slope puts the rightmost tip at overall height and the leftmost
+  at roller zero. Negative slope reverses those heights. Lineal direction
+  selects which tip enters first. Square cuts need no correction.
+- Without overallHeightMm, send all four event coordinates as before.
+  Readback reports the missing overall height as null. Never send null
+  in configSet. For a peer without the feature, retain the legacy shape
+  with explicit, verified events. Do not silently drop a height edit.
+
+Clamp insets, timing and required support remain separate reviewed fields.
+An outline cannot establish which part of a hollow profile breaks a beam.
+
+### Tracked ejection
+
+When `features.trackedEject` is true, send schema 2 section 5 as follows.
+The existing `eject` request, load ID, phase and final reply are unchanged.
+
+```json
+{"v":1,"id":6,"cmd":"configSet","revision":1,"seq":5,"section":"eject","ejectVelocityMmPerSec":1200,"ejectReleaseVelocityMmPerSec":500,"ejectReleaseMarginMm":30,"ejectTimeoutMs":15000}
+```
+
+- Both velocities are ceilings. Require 0 < release ≤ fast ≤ X maximum.
+  The clamp manager may lower either speed. The positive margin in mm
+  is the minimum planned distance from release-speed attainment to
+  estimated grip loss. The positive timeout in ms covers the whole eject
+  task including clamp waits. The general operation timeout also applies.
+- ClearCore uses measured length and tracked position to schedule the
+  transition. It allows for the trailing cut, tracking uncertainty,
+  count rounding, acceleration and loop timing. Start at release speed
+  if there is insufficient room for fast feed or a miter lacks overall
+  height. See [tuning](machine-config.md#ejection-tuning-goal).
+- Beam 2 must be clear once the tracked tail passes its corrected
+  crossing by the uncertainty allowance. No planned stop at this beam.
+  A blocked checkpoint faults the operation. Require final commanded
+  travel to `exitXmm` (draft +450 mm, clamps section), all beams clear
+  and all clamp raise timers elapsed. Completion cannot confirm actual
+  outfeed distance after the wheels lose grip.
+
+Earlier schema 2 records with `ejectAdvanceVelocityMmPerSec` instead of
+the two release fields keep the stop and clearance check at beam 2.
+Do not mix forms. If the flag is absent, keep existing legacy settings
+or report tracked ejection unavailable. Never silently discard the margin.
+
+### Leading tip X reference
+
+With `features.leadingTipX` true, omit `forwardReferenceMm` and
+`reverseReferenceMm` in schema 2. ClearCore accepts and range-checks
+these retired numeric keys from older senders but ignores their values.
+A peer without
+this flag may still require both fields and use a different coordinate
+system. Do not assume it supports the revised draft.
+
+On each accepted fine edge ClearCore sets commanded X to the leading tip
+in machine coordinates, rounded to the nearest X step. Forward uses
+`leadingAtBeam3Mm`. Reverse uses `trailingAtBeam2Mm + linealDirection ×
+trackedLengthMm`, using the tracked length for this load. Both events
+include the profile and cut correction. For a square 1000 mm stick fed
+rightward with both beams at +37 mm the respective readings are +37 and
++1037 mm. A reference reset adds no travel. Hole X remains a distance
+from the leading tip. Before the first reference, raw motor X alone
+cannot locate a stick.
+
+### Continuous X feed
+
+With `features.continuousX` true, omit `minPositionMm` and `maxPositionMm`
+on X. Earlier schema 2 senders may supply numeric values. ClearCore
+validates their numeric format and ignores them. Older peers may require
+those keys. Both keys remain mandatory and enforced on Y and Z.
+
+The feed wheels have no absolute position stops. Commit checks that
+the beam and exit coordinates for approved lengths fit the numerical
+range of motor counts and integer µm. Out-of-range arithmetic remains
+an error. The controller still checks stock length, hole coordinates,
+clamp support, speed, torque, beam sequence, interlocks and timeouts.
+
+X jogs use a finite target relative to the current count, bounded by
+the commanded count rate times `motionTimeoutMs` in seconds. Renewing
+the lease does not extend that endpoint. Y/Z jogs target the respective
+travel limit rounded inward. All axes retain the 500 ms lease.
+See [commissioning](machine-config.md#continuous-x-feed).
+
+### Forward geometry
+
+Use `forwardBeamOffsetMm: 0` for automatic forward planning in schema 2.
+An explicit distance only selects the slowdown point. Match the exact signed cut and profile. For beam i,
+compute motor travel from B1 as linealDirection × ((Xi − X1) −
+(Zi − Z1) tan(leadingAngleDeg)). Before the earlier of B2 and B3, reserve
+a full normal braking distance from loading speed, one maxTickMs interval,
+uncertaintyMm and one X count. Reject insufficient distance. The reserve is
+a provisional model requiring measured confirmation. Use the layout’s
+cut-corrected leadingAtBeam3Mm for the forward reference and check its
+difference from leadingAtBeam1Mm against the predicted travel within
+uncertaintyMm. Reuse this reference for loaded leading-end searches.
+
+A successful square `loadAndMeasure` completion may include an additional
+`referenceTravelMm` object. The fields `beam1Span`, `beam1To2` and
+`beam1To3` are net commanded feed from the leading B1 break to the trailing
+B1 clear, first B2 break and fine B3 break respectively. The controller
+accounts for the X reference reset. Omit the object for missing observations.
+Use it only for [calibration review](machine-config.md#reference-lineal-procedure).
+Job checks still use measuredLengthMm. No new motion command is required.
 
 ### Transaction errors and simulator behavior
 
@@ -379,11 +680,36 @@ representable driver command. Zero jog limit disables jogging on that axis.
   approved paths separately. Keep simulator source identification and
   existing status keys. Never use synthetic approval on the controller.
 
+### Trailing reference before drilling
+
+The first drill with part X strictly beyond half the measured length
+includes a trailing check before cutting unless already checked on this
+load. A successful explicit trailing `findEnd` counts. A fresh leading
+reference resets the check. The drill stays outstanding during phase
+`reference`. Stop the spindle and park Z before seeking.
+
+With both `reverseStartMm` and `reverseBeamOffsetMm` zero, ClearCore uses
+current X, measured length and calibrated trailing geometry to approach
+beam 2. It must still be covered before the slow clearing pass. Other
+pairs retain the older staging sequence. Check the final fine edge
+against the tracked trailing tip, with clamp uncertainty taking priority.
+
+- Beyond clamp uncertainty, trip the clamp fault.
+- Within both limits, correct X and clamp tracking, preserve measured
+  length and validate the hole again before machining.
+- Outside length tolerance but within clamp uncertainty, keep the old
+  reference for ejection. Fail the request with `TRAILING_MISMATCH`,
+  leave the hole uncounted and pause with `ejectRequired`. Optional
+  `trailingErrorMm` is tracked minus expected trailing X at beam 2.
+  Show this discrepancy after reconnect too. Resume cannot bypass it.
+  Offer explicit eject for manual inspection or eject and reload with
+  a fresh load ID for full measurement. Never replay the hole automatically.
+
 ### Parameter origins
 
 The [archived homing routine](../controller/reference/legacy-homing.h.txt)
 started trailing search at absolute X 200 mm. `reverseStartMm` retains
-this provisional staging position. It used a fixed leading backoff and
+this option for older configurations. It used a fixed leading backoff and
 a timed trailing retreat. Schema 2 uses one measured displacement and
 one fine speed for both edges. Verify that backing off clears beam 3 for
 the leading edge and covers beam 2 for the trailing edge before creeping.
@@ -423,8 +749,16 @@ No additional configuration fields, commands or periodic tests are needed.
 2. `loadAndMeasure` requests slow roller feed so the operator can insert a
    stick. ClearCore owns the beams, feed, support and end finding. Match
    profile and both expected cuts to verified geometry before feeding.
-   Measure tip to tip independently, including miters. No expected length
-   in this request. Publish the actual length on completion, then wait.
+   If `features.expectedLoadLength` is true and a job length is available,
+   include `expectedLengthMm` in the load request. Otherwise omit it.
+   Require a positive value within the selected layout length range.
+   Keep this target through empty-feed retries. Always measure tip to tip
+   independently, including miters. Publish actual length on completion.
+   The nominal length cannot establish stock coverage or relax clamp limits.
+   If measured length falls outside tolerance, keep the load available
+   for ejection and reject drilling with `LENGTH_MISMATCH` even if a
+   later request changes its target. Otherwise changing an already bound
+   length returns `JOB_CHANGED`.
 3. The HMI checks the current job against that result using the configurable
    **±1 mm** default, inclusive. With a valid match it automatically requests
    the first hole. No second Start press. If no job target is known, report
@@ -460,20 +794,20 @@ commanded settings.
 | --- | --- | --- |
 | configure | revision, [lengthToleranceMm], [spindleIdleMs] | Atomic operator settings, positive increasing integer revision. Defaults 1 and 10000. Range 0–100 mm and 1–600000 ms. Idle, unloaded, spindle off. Replaces prior settings, requires startup. |
 | startup | none | Check the lasers, initialize motors and home. Requires configuration and no stock. |
-| loadAndMeasure | profile, leadingAngleDeg, trailingAngleDeg | Signed degrees from square, strictly between −90 and 90 in installed orientation. Positive puts the upper point farther right. Returns loadId and measuredLengthMm. |
+| loadAndMeasure | profile, leadingAngleDeg, trailingAngleDeg, [expectedLengthMm] | Signed degrees from square, strictly between −90 and 90 in installed orientation. Positive puts the upper point farther right. Returns loadId and measuredLengthMm. |
 | findEnd | end | `leading` or `trailing`, re-reference loaded material. Returns the current load and measured length. |
 | getPosition | none | One fresh snapshot during any state, including motion. No position stream. |
-| move | axis, exactly one of positionMm or deltaMm, [speedMmPerSec] | Absolute commanded axis reference or signed relative increment. Positive speed. Spindle off. |
-| jogStart | axis, velocityMmPerSec | Signed nonzero hold-to-run velocity. Refresh with a new ID and identical fields before lease expiry. |
+| move | axis, exactly one of positionMm or deltaMm, [speedMmPerSec], [loadId and tool for touch-off only] | Absolute commanded axis reference or signed relative increment. Positive speed. Spindle off. |
+| jogStart | axis, velocityMmPerSec, [spindleTest] | Signed nonzero hold-to-run velocity. Refresh with a new ID and identical fields before lease expiry. |
 | jogStop | none | Ends a jog. Idempotent when idle. |
-| spindle | tool, rpm, [direction] | Independent test request. Positive integer RPM requires `cw` or `ccw`. Zero requests off. No simultaneous jog or calibration. |
+| spindle | tool, rpm, [direction] | Independent test request. Positive integer RPM requires `cw` or `ccw`. Zero requests off. See [test jog](#standalone-spindle-test-jog). No guided calibration. |
 | indicator | [red], [yellow], [green], [beepMs] | At least one field. Boolean lamps persist. One timed pulse (1–10000 ms), independent of the link. Missing fields unchanged. A new beep replaces the timer. A fault owns the red indication. |
 | indicator | pulse, onMs, offMs, count | Start or replace one [mast pulse pattern](#mast-pulse-patterns). |
 | indicator | stopPulse | Cancel the named output and request off. |
 | drill | loadId, expectedLengthMm, tool, xMm, yMm, zStartMm, zStopMm, spindleRpm, feedMmPerSec | Positive integer RPM, positive Z feed, distinct start and stop. Tool 1–3. |
 | pause | none | Finish the active action and hold before starting another. See [operator pause](#operator-pause). |
-| resume | none | Operator action only. Clear the hold after checking machine state. The HMI submits the next action separately. |
-| cancel | none | Simulator cancels active work or a pause, commands stop and leaves stock in place. Interrupted drilling or ejection invalidates tracking and requires recovery. |
+| resume | none | Operator action only. Clear the hold after checking machine state. Only [empty loading timeout](#empty-loading-timeout) restarts feed on Resume. |
+| cancel | none | See [Cancel and loaded stock](#cancel-and-loaded-stock). |
 | eject | loadId | Park and eject tracked material, even after a job length mismatch. |
 | acknowledge | none | Explicitly clear an inactive fault. Never restarts a job. |
 
@@ -483,14 +817,15 @@ with calibrated tool offsets applied by the controller. Machine X increases
 rightward from spindle 2. Manual X is the commanded axis reference, which
 can be reset by end finding. Simulator axes use zero tool offsets, rightward
 feed and a common X origin. See [fixture](../simulator/fixture.json) for
-provisional limits. The simulator accepts frame and sash at 400 and 330 mm
-minimum respectively. Mullion and doorSash require configured minimums.
+provisional limits. The older simulator fixture still uses a 330 mm sash minimum
+and requires a separate doorSash minimum. Use the controller floors above
+for production. The machine draft sets the square mullion minimum to 350 mm. Door sash uses the same −45° leading and +45° trailing cuts as sash.
 The simulator models matched cuts as fixture data. It never verifies real cuts.
 
 ## Mast pulse patterns
 
-This additive v1 extension is implemented in the simulator. ClearCore support
-is pending. Keep using the original steady lamps and timed beep on older builds.
+This additive v1 extension is implemented in the simulator and main
+ClearCore firmware. Older builds support steady lamps and timed beeps only.
 The HMI sends one request per channel. ClearCore delegates repetition to CCIO.
 No per-edge Ethernet messages or HMI timer are required.
 
@@ -527,9 +862,86 @@ when ready to turn yellow off.
 - Timing bounds are provisional API limits. Verify achievable CCIO timing,
   buzzer duty limits and loss of CCIO communication on hardware. Preserve
   the controller's configuration and link checks. Mast indications provide
-  operator information only.
+  operator information only. On ClearCore, clear steady lamps and stop
+  active patterns and beeps before reconfiguration. Even the OFF interval
+  of a running pattern blocks reconfiguration with BUSY.
 
 ## Status and positions
+
+<a id="optional-motion-preview-simulator"></a>
+
+### Optional motion preview
+
+During tracked X travel either endpoint may include a top-level status field
+`"linealMotion":{"velocityMmPerSec":-1000,"targetLeadingXmm":250}`.
+The signed commanded speed is in machine coordinates, positive to the right.
+The target is the leading tip at the end of this X move in the same coordinates
+as `lineal.leadingXmm`. It stays null during length measurement. Omit the object
+when stationary or untracked. The simulator sends an additional status on
+entering or leaving tracked X motion while retaining the one-second heartbeat.
+
+Clients can project the latest tracked tip locally for the display, bounded
+by the target when supplied. A fresh snapshot replaces the projection. Without
+the extension, use the last reported tip. Never infer a stick position from
+motor X alone or use the projection for job coordinates or machine decisions.
+ClearCore samples signed step-generator velocity and applies lineal direction.
+It publishes the anchored leading tip target for finite drill and eject
+segments. The target stays null during loading or end finding. Suppress
+preview when untracked, awaiting clamp travel, stationary or recovering.
+Segment changes can produce a snapshot after 20 ms, same-direction speed
+changes after 100 ms. Coalesce pending changes under backpressure. A short
+segment can be missed. Acceleration, slip and reference resets make
+extrapolation approximate. Always replace the estimate with the new sample.
+
+<a id="vertical-motion-preview-simulator"></a>
+
+### Vertical motion preview
+
+For a drill or automatic stock park move, either endpoint can include
+`"zMotion":{"velocityMmPerSec":15,"targetZmm":22}`. Use the signed
+velocity to interpolate from the current commanded Z to this phase's target.
+ClearCore reports the commanded gantry target including tool corrections
+where applicable. Roller tops are Z zero. The fixture has zero tool offsets and a shared
+−5 mm park. The server sends extra snapshots on vertical segment changes.
+Use `activeTool` for the spindle number. Never carry motion through a fault,
+lost connection or missing update.
+
+### Clamp and beam feedback (v1 extension)
+
+The ClearCore machine endpoint sends these read-only status fields. They
+are optional for older builds and the simulator. The simulator omits both
+by default for Qt geometry fallback. Local display overrides can exercise
+reported booleans and unknown values without changing machine inputs. This example shows only the additional fields.
+
+```json
+{
+  "clampCommandedDown": [true, true, true, false],
+  "beamBlocked": [true, false, true]
+}
+```
+
+- In C1–C4 order, true means the last valve command was down and false
+  means up. The controller already tracks this in `commandedClamps()`,
+  starting at bit zero. Report null for any unknown command. The display
+  updates immediately on receipt. Controller raise and lower timing remains
+  independent. This field provides no physical seating or position feedback.
+- In B1–B3 order, true means blocked and false means clear. Use the
+  cached beam inputs from `darkMask()`. Report null when a reading cannot be
+  interpreted. The machine suppresses both arrays during a fault or
+  E-stop, and beam readings during startup including the emitter test.
+  Clamp commands are unknown before the first command or after a fault
+  until the clamp manager issues new commands.
+- Send a coherent snapshot with `sampleTimeMs` on connection, once per
+  second and when either array changes. Coalesce I/O changes to at most
+  one extra snapshot per 20 ms while the output queue is empty. Share the normal nonblocking
+  transmit path and coalesce changes under backpressure. Preserve replies
+  and fault reporting. These are current states, not an edge history.
+  No new commands, polling loop or output control are needed.
+- The simulator-only preview estimates an omitted array using stock geometry.
+  A null reading stays unknown. Hardware clients should show missing fields
+  as unknown. Neither an animation nor a command establishes contact.
+
+### Position samples
 
 `getPosition` returns the following fields alongside the reply envelope.
 `commandedMm` is the current step reference, not measured travel. Provide
@@ -551,6 +963,8 @@ separately because an idle machine can still have a running spindle.
 | state, phase, activeId | Operation name or unconfigured, needsStartup, idle, paused, fault. Phase and active request ID are null when no operation is retained. |
 | configuredRevision, homed | Applied revision or null, axis reference readiness |
 | estop, fault, recoveryRequired | Live E-stop input, first latched fault or null, acknowledgement required |
+| recovering | Optional boolean. ClearCore is waiting for all axis servos to settle. Disable motion controls. |
+| cancelPending, ejectRequired | Optional booleans. Finishing the final hole, or loaded job abandoned. See [Cancel](#cancel-and-loaded-stock). |
 | pressurePsi | Manifold pressure or null until calibrated |
 | loadId, lengthRejected, pausePending | Current measured load or null, controller mismatch latch, pending hold after the current action |
 | spindleRpm, activeTool, direction | Array in tool order, active tool number and rotation. Inactive or unavailable feedback is null. |
@@ -563,9 +977,11 @@ are for readability. The server sends one line.
 ```json
 {
   "v": 1, "type": "status", "source": "simulator",
+  "firmwareVersion": null, "firmwareBuild": null, "configSchemaVersion": 2,
   "state": "idle", "phase": null, "activeId": null, "sampleTimeMs": 8500,
   "configuredRevision": 1, "homed": true,
   "estop": false, "fault": null, "recoveryRequired": false,
+  "cancelPending": false, "ejectRequired": false, "recovering": false,
   "pressurePsi": 92, "loadId": 1, "lengthRejected": false, "pausePending": false,
   "spindleRpm": [null, 18000, null], "activeTool": 2, "direction": "cw",
   "commandedMm": {"x": 250, "y": 32.5, "z": 5},
@@ -597,7 +1013,7 @@ E-stop and safety relay remain authoritative. A network message cannot replace t
 | Operator Pause between holes | Disable spindle and hold loaded job. | Operator Resume or Eject. |
 | Detected TCP loss during a running hole | If local interlocks permit, finish only that hole, retract, stop spindle and pause. A fault takes priority. | Reconnect, inspect state, operator Resume. Repeating a hole after Resume is acceptable. |
 | Disconnect between holes | Stop spindle and pause a loaded job. No automatic ejection. | Resume explicitly or request operator ejection. |
-| Jog lease expires (500 ms), jogStop or disconnect | Stop jogging. Limit travel at the axis bound. | New deliberate hold. Renew e.g. every 150 ms while held. |
+| Jog lease expires (500 ms), jogStop or disconnect | Stop jogging. Require a finite target on every axis. | New deliberate hold. Renew e.g. every 150 ms while held. |
 | Disconnect during other motion | Stop and invalidate interrupted positioning or stock tracking. | Acknowledge, check references and start over as required. Never replay a relative move or eject blindly. |
 | E-stop, simulated machine fault, low pressure during operation or lost tracking | Stop commands, remove spindle enables, latch first fault, invalidate load and turn red on. Physical material can still be present. | Remove cause, verify stock and supports, acknowledge. Never resume automatically. Controller reboot needs startup. |
 | Job mismatch only | Block drilling, retain tracking. | Operator Eject subject to interlocks. |
@@ -608,12 +1024,12 @@ E-stop and safety relay remain authoritative. A network message cannot replace t
 | --- | --- |
 | Format or sequence | INVALID_JSON, INVALID_REQUEST, UNSUPPORTED_VERSION, INVALID_ID, UNKNOWN_COMMAND, INVALID_FIELDS, OUT_OF_RANGE, STALE_REVISION |
 | State | BUSY, NOT_CONFIGURED, NOT_HOMED, NOT_ACTIVE, PAUSED, NOT_PAUSED, LOADED, SPINDLE_ACTIVE |
-| Job and stock | NO_LOAD, WRONG_LOAD, MISSING_MINIMUM, UNSUPPORTED_CUT, STOCK_LIMIT, JOB_CHANGED, LENGTH_MISMATCH |
+| Job and stock | NO_LOAD, WRONG_LOAD, MISSING_MINIMUM, UNSUPPORTED_CUT, STOCK_LIMIT, JOB_CHANGED, LENGTH_MISMATCH, EJECT_REQUIRED |
 | Recovery | FAULT, NO_FAULT, CAUSE_ACTIVE |
 | Latched causes | ESTOP, LOW_PRESSURE, SIMULATED_FAULT, STOCK_LIMIT, INTERRUPTED, LINK_LOST, TIMEOUT |
 
 Report the actual reason to the operator. An unsuccessful command never
-implicitly retries. The simulator rejects move, jog and standalone spindle
+implicitly retries. The simulator rejects ordinary move, jog and standalone spindle
 requests while loaded. It applies the idle timeout to a test spindle too.
 On timeout of a motion operation (fixture default 120 s), stop, invalidate
 tracking and require acknowledgement. Any unconfigured profile minimum,
@@ -634,5 +1050,5 @@ apply simulator fixture values to hardware. Resolve physical limits, verified
 clamp geometry and support, sensor freshness, alarm precedence, spindle coast,
 cancel/recovery motion, loading timeout, loss detection and authentication before
 deployment. TCP disconnection detection alone has no guaranteed deadline.
-The simulator has no authentication, raw I/O commands, guided calibration
-motion, real clamp dynamics or safety function. See [safety](safety.md).
+The simulator has no authentication, raw hardware commands, physical contact
+sensing, real clamp dynamics or safety function. See [safety](safety.md).

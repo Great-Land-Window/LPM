@@ -12,6 +12,9 @@ class Server:
         self.machine = machine or Machine(now=self.loop.time())
         self.writer = None
         self.tasks = set()
+        self.last_motion = (None, None, False, False)
+        self.last_io = None
+        self.io_due = 0
 
     async def start(self, port=PORT):
         self.listener = await asyncio.start_server(
@@ -31,6 +34,19 @@ class Server:
         events = self.machine.take_events()
         if not self.writer or self.writer.is_closing():
             return
+        # Short X and Z moves can fit entirely between two periodic snapshots.
+        motion = (self.machine.lineal_motion(), self.machine.z_motion(),
+                  self.machine.cancel_pending, self.machine.cancelled)
+        if motion != self.last_motion:
+            self.last_motion = motion
+            if not events or events[-1].get("type") != "status":
+                events.append(self.machine.status())
+        if (self.machine.preview_io != self.last_io and self.machine.now >= self.io_due
+                and not self.writer.transport.get_write_buffer_size()):
+            self.last_io = self.machine.preview_io
+            self.io_due = self.machine.now + .020
+            if not events or events[-1].get("type") != "status":
+                events.append(self.machine.status())
         for event in events:
             # Never hold the machine loop waiting for a slow or dead reader.
             if self.writer.transport.get_write_buffer_size() > 65536:
