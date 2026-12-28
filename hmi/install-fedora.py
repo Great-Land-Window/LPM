@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 import shutil
 import shlex
-from update import publish, git
+from update import desktop_command, publish, git
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -70,7 +70,7 @@ os.execv(binary, [binary, mode, str(a.address), *flags])
 Type=Application
 Name=Update LPM
 Icon=system-software-update
-Exec=konsole --hold -e "{executable}-update"
+{desktop_command(executable)}
 Terminal=false
 Categories=Utility;
 """)

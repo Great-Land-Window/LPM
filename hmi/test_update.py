@@ -22,6 +22,39 @@ class Updates(unittest.TestCase):
         update.publish(self.binary, "first")
         self.old = (self.app / "current").resolve()
 
+    def test_shortcut_upgrade(self):
+        home = self.app / "home"
+        desktop = home / "Desktop/lpm-update.desktop"
+        menu = self.app / "applications/lpm-update.desktop"
+        executable = str(home / ".local/bin/lpm")
+        for entry in (desktop, menu):
+            entry.parent.mkdir(parents=True, exist_ok=True)
+            entry.write_text(f'Exec=konsole --hold -e "{executable}-update"\n')
+            entry.chmod(0o755)
+        with patch.object(update, "APP", self.app / "lpm"), patch.object(Path, "home", return_value=home), \
+                patch.object(update.shutil, "which", return_value=None):
+            update.migrate_shortcuts()
+            for entry in (desktop, menu):
+                self.assertNotIn("--hold", entry.read_text())
+                self.assertIn("LPM_UPDATE_DESKTOP=1", entry.read_text())
+                self.assertTrue(entry.stat().st_mode & 0o100)
+            desktop.write_text("Exec=custom\n")
+            update.migrate_shortcuts()
+            self.assertEqual(desktop.read_text(), "Exec=custom\n")
+
+    def test_desktop_only_waits_on_failure(self):
+        with patch.dict(update.os.environ, LPM_UPDATE_DESKTOP="1"), patch.object(update, "update") as run, \
+                patch.object(update.sys.stdin, "isatty", return_value=True), patch("builtins.input") as wait, \
+                patch("builtins.print"):
+            self.assertEqual(update.main(), 0)
+            wait.assert_not_called()
+            run.side_effect = SystemExit("busy")
+            self.assertEqual(update.main(), 1)
+            wait.assert_called_once()
+            update.os.environ.pop("LPM_UPDATE_DESKTOP")
+            self.assertEqual(update.main(), 1)
+            wait.assert_called_once()
+
     def test_release_pair(self):
         self.binary.write_text("new")
         update.publish(self.binary, "second")

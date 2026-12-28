@@ -50,6 +50,30 @@ def publish(binary, revision):
     link.replace(current)
 
 
+def desktop_command(executable):
+    return f'Exec=konsole -e /usr/bin/env LPM_UPDATE_DESKTOP=1 "{executable}-update"'
+
+
+def migrate_shortcuts():
+    # Existing updaters import rebuild() from the new checkout after pulling.
+    home = Path.home()
+    executable = str(home / ".local/bin/lpm").replace("%", "%%")
+    old = f'Exec=konsole --hold -e "{executable}-update"'
+    desktop = home / "Desktop"
+    if shutil.which("xdg-user-dir"):
+        path = subprocess.check_output(["xdg-user-dir", "DESKTOP"], text=True).strip()
+        if Path(path).is_absolute():
+            desktop = Path(path)
+    for folder in (APP.parent / "applications", desktop):
+        entry = folder / "lpm-update.desktop"
+        if not entry.is_file() or entry.is_symlink():
+            continue
+        lines = entry.read_text().splitlines()
+        if old in lines:
+            lines[lines.index(old)] = desktop_command(executable)
+            entry.write_text("\n".join(lines) + "\n")
+
+
 def rebuild(revision):
     with tempfile.TemporaryDirectory(prefix="lpm-build-") as build:
         for command in (
@@ -63,6 +87,10 @@ def rebuild(revision):
         if clean_revision() != revision:
             raise SystemExit("Checkout changed during the build")
         publish(Path(build) / "lpm-hmi", revision)
+        try:
+            migrate_shortcuts()
+        except (OSError, subprocess.CalledProcessError, UnicodeError) as error:
+            print(f"Installed, but could not refresh Update LPM shortcuts: {error}", file=sys.stderr)
 
 
 def lock_for_update(lock):
@@ -106,8 +134,19 @@ def update():
         print(f"Installed {new}. Open LPM Simulator to verify.")
 
 
-if __name__ == "__main__":
+def main():
     try:
         update()
-    except (OSError, subprocess.CalledProcessError) as error:
-        sys.exit(f"Update stopped. The installed build is unchanged. Check the output above.\n{error}")
+    except (SystemExit, OSError, subprocess.CalledProcessError) as error:
+        print(f"Update stopped. The installed build is unchanged.\n{error}", file=sys.stderr)
+        if os.getenv("LPM_UPDATE_DESKTOP") == "1" and sys.stdin.isatty():
+            try:
+                input("Press Enter or close this window to dismiss.")
+            except EOFError:
+                pass
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

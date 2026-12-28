@@ -50,7 +50,9 @@ Use the shop network for Git. No credentials are stored by the updater.
 
 1. Finish work and close every LPM mode. Open **Update LPM** on the desktop
    or run `~/.local/bin/lpm-update` as the operator. The desktop shortcut
-   keeps Konsole open for Git prompts, build output and errors.
+   shows progress in Konsole and closes it on success. On failure, read the
+   error and close the window or press Enter. Existing shortcuts switch to
+   this behavior after one successful update.
 2. The updater waits up to one second for a closing session to exit.
    It reports an active LPM session and another updater separately.
    With no running session or updater it checks for local edits, pulls the
