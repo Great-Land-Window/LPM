@@ -25,15 +25,21 @@ class ClampControl {
 public:
     explicit ClampControl(Hardware &hardware) : hw_(hardware) {}
 
+    // The infeed wheel stays raised while B1 has located only the leading tip.
+    static size_t infeedWheel(const ClampConfig &c) {
+        return c.linealDirection > 0 ? 0 : 3;
+    }
+
     // Until beam 1 clears, the trailing tip can be as close as its calibrated
     // clearing coordinate. Reserve enough time to detect it and lift each wheel.
     static uint32_t searchLimit(const ClampConfig &c, uint32_t maximum) {
         const LinealEnd tail = c.linealDirection > 0 ? LinealEnd::LowerX : LinealEnd::UpperX;
         const ClampEndRule &r = c.rules[c.rules[0].end == tail ? 0 : 1];
         for (size_t i = 0; i < 4; ++i) {
+            if (i == infeedWheel(c)) continue;
             const ClampWheel &w = c.wheels[i];
             const int64_t room = (w.xUm - c.trailingAtBeam1Um) * c.linealDirection -
-                r.insetUm[i] - w.halfFootprintUm - w.marginUm - c.uncertaintyUm - w.extraTravelUm;
+                r.insetUm[i] - w.halfFootprintUm - w.marginUm - c.uncertaintyUm;
             const uint64_t ms = static_cast<uint64_t>(w.responseTimeMs) + c.maxTickMs;
             if (room <= 0 || !ms) return 0;
             const uint64_t limit = static_cast<uint64_t>(room) * 1000 / ms;
@@ -52,8 +58,8 @@ public:
             const auto &b = c.wheels[i];
             const int64_t spacing = b.xUm - a.xUm;
             const int64_t overlap = length - spacing - lower.insetUm[i-1] - upper.insetUm[i]
-                - a.halfFootprintUm - a.marginUm - a.extraTravelUm
-                - b.halfFootprintUm - b.marginUm - b.extraTravelUm - 2LL * c.uncertaintyUm;
+                - a.halfFootprintUm - a.marginUm
+                - b.halfFootprintUm - b.marginUm - 2LL * c.uncertaintyUm;
             if (spacing <= 0 || overlap <= 0) return 0;
             const uint64_t ms = static_cast<uint64_t>(a.responseTimeMs) + b.responseTimeMs + 2ULL * c.maxTickMs;
             if (!ms) return 0;
@@ -69,7 +75,14 @@ public:
         return c.lengthUm ? cap : searchLimit(c, cap);
     }
 
-    static bool valid(const ClampConfig &c, uint32_t maxSpeed) {
+    static bool valid(const ClampConfig &input, uint32_t maxSpeed, bool arithmeticOnly = false) {
+        // Pure geometric check on a temporary copy. Never grants permission
+        // to actuate or changes the approval state of a staged layout.
+        ClampConfig c = input;
+        if (arithmeticOnly) {
+            c.verified = c.timedValvesVerified = c.energizedDownVerified = true;
+            for (auto &r : c.rules) r.verified = true;
+        }
         const int32_t minimum = minimumLinealUm(c.profile, c.minimumLengthUm);
         if (!c.verified || !c.timedValvesVerified || !c.energizedDownVerified ||
             (c.linealDirection != 1 && c.linealDirection != -1) ||
@@ -82,7 +95,7 @@ public:
             return false;
         for (const ClampWheel &w : c.wheels) {
             if (w.xUm < -1000000000LL || w.xUm > 1000000000LL ||
-                !w.responseTimeMs || w.responseTimeMs > 60000 - c.maxTickMs || !w.halfFootprintUm ||
+                !w.responseTimeMs || w.responseTimeMs > 60000 - c.maxTickMs || (!w.halfFootprintUm && !w.marginUm) ||
                 (static_cast<int64_t>(c.exitXUm) - w.xUm) * c.linealDirection <=
                     static_cast<int64_t>(w.halfFootprintUm) + w.marginUm + c.uncertaintyUm)
                 return false;
@@ -103,6 +116,7 @@ public:
         limit_ = loadingLimit(c, maxSpeed);
         tooShort_ = false;
         length_ = c.lengthUm;
+        deferInfeed_ = !length_;
         measured_ = velocity_ = 0;
         held_ = ejecting_ = finite_ = false;
         state_ = ClampState::Raising;
@@ -129,10 +143,53 @@ public:
     bool drillReady() const {
         return lengthKnown() && settled() && (down_ & cfg_->requiredDrillMask) == cfg_->requiredDrillMask;
     }
+    // Reject holes where the configured drilling wheels cannot seat even
+    // at rest. Live supervision still checks the timed handoff and seating.
+    bool canDrillAt(int32_t targetMotorUm) const {
+        if (!lengthKnown()) return false;
+        const int64_t leading = anchorLeading_ +
+            (static_cast<int64_t>(targetMotorUm) - anchorMotor_) * cfg_->linealDirection;
+        const ClampPlan plan = evaluate(*cfg_, leading, length_, 0);
+        for (size_t i = 0; i < 4; ++i) {
+            if (plan.wheel[i] == ClampGeometryDecision::Unknown ||
+                ((cfg_->requiredDrillMask & (1u << i)) &&
+                 plan.wheel[i] != ClampGeometryDecision::InsideZone)) return false;
+        }
+        return true;
+    }
+    // The wheel zones are continuous intervals. Between two endpoints with
+    // identical masks, an up wheel could still cross the whole piece.
+    bool canTraverse(int64_t deltaUm) const {
+        if (!drillReady()) return false;
+        const int64_t end = leading_ + deltaUm * cfg_->linealDirection;
+        const ClampPlan target = evaluate(*cfg_, end, length_, 0);
+        for (size_t i=0; i<4; ++i) {
+            const bool down = (down_ & (1u<<i)) != 0;
+            if (target.wheel[i] == ClampGeometryDecision::Unknown ||
+                down != (target.wheel[i] == ClampGeometryDecision::InsideZone)) return false;
+            if (!down) {
+                // Both endpoints are outside. Require both to be on the
+                // same side of the lower boundary of this wheel's zone.
+                const ClampWheel &w = cfg_->wheels[i];
+                const auto &lower = cfg_->rules[cfg_->rules[0].end == LinealEnd::LowerX ? 0 : 1];
+                const int64_t low = cfg_->linealDirection > 0 ? leading_ - length_ : leading_;
+                const int64_t edge = low + lower.insetUm[i] + w.halfFootprintUm +
+                    w.marginUm + cfg_->uncertaintyUm;
+                if ((edge > w.xUm) != (edge + end - leading_ > w.xUm)) return false;
+            }
+        }
+        return true;
+    }
     void beginEject() { ejecting_ = true; }
     bool exited() const {
         return lengthKnown() && ejecting_ && !down_ && settled() &&
                (trailingUm() - cfg_->exitXUm) * cfg_->linealDirection >= 0;
+    }
+    // Keep the preview in the same anchored coordinates as the clamp manager.
+    bool targetLeadingUm(int64_t &target) const {
+        if (!finite_ || !tracking() || !lengthKnown()) return false;
+        target = leading_ + (int64_t(targetUm_) - currentMotor_) * cfg_->linealDirection;
+        return true;
     }
     int64_t leadingUm() const { return leading_; }
     int64_t trailingUm() const { return leading_ - static_cast<int64_t>(cfg_->linealDirection) * length_; }
@@ -183,7 +240,11 @@ public:
         targetUm_ = targetUm;
         return !tracking() || apply(now);
     }
-    void stopped() { velocity_ = 0; finite_ = false; }
+    void stopped() {
+        velocity_ = 0;
+        finite_ = false;
+        if (measured_) deferInfeed_ = false;
+    }
     void restoreLimit(uint32_t maxSpeed) { if (lengthKnown()) limit_ = feedLimit(*cfg_, length_, maxSpeed); }
 
     bool tick(uint32_t now, int32_t motorUm, bool beam1Blocked) {
@@ -241,6 +302,9 @@ private:
             if (plan.wheel[i] == ClampGeometryDecision::Unknown) return fail();
             if (plan.wheel[i] == ClampGeometryDecision::InsideZone) next |= 1u << i;
         }
+        // Do not pulse the infeed valve at the clearing edge while still
+        // travelling forward. Rejoin the ordinary zone checks once stopped.
+        if (deferInfeed_) next &= ~(1u << infeedWheel(*cfg_));
         // Do not release the last seated wheel in a handoff. Only the final
         // downstream exit may continue after the final wheel releases.
         if (held_ && !(down_ & settled_ & next)) {
@@ -281,5 +345,5 @@ private:
     int32_t velocity_ = 0, anchorMotor_ = 0, length_ = 0, measured_ = 0;
     int64_t leading_ = 0, anchorLeading_ = 0;
     int32_t currentMotor_ = 0, targetUm_ = 0;
-    bool held_ = false, ejecting_ = false, finite_ = false, tooShort_ = false;
+    bool deferInfeed_ = false, held_ = false, ejecting_ = false, finite_ = false, tooShort_ = false;
 };

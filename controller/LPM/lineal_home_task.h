@@ -1,18 +1,16 @@
 #pragma once
 #include <stdint.h>
 
-enum class HomeResult : uint8_t { Idle, Running, Complete, Rejected, Fault, TimedOut, Cancelled };
+enum class HomeResult : uint8_t { Idle, Running, Complete, Rejected, Fault, BeamOrder, StockTimeout, TimedOut, Cancelled };
 enum class HomeMove : uint8_t { Running, Complete, Failed };
 enum class HomeEnd : uint8_t { Forward, Reverse };
 
 // Signed commanded travel in micrometers. Actual lineal slip is unmeasured.
 struct LinealHomeConfig {
-    int32_t forwardSeekVelocityUmPerSecond, forwardFineVelocityUmPerSecond;
-    int32_t forwardSlowVelocityUmPerSecond, forwardBackoffUm, forwardBeamOffsetUm;
-    int32_t forwardReferenceUm;
+    int32_t forwardSeekVelocityUmPerSecond, fineVelocityUmPerSecond;
+    int32_t forwardSlowVelocityUmPerSecond, backoffUm, forwardBeamOffsetUm;
     int32_t reverseStartUm, reverseFastVelocityUmPerSecond, reverseSlowVelocityUmPerSecond;
-    int32_t reverseBackVelocityUmPerSecond, reverseFineVelocityUmPerSecond, reverseBeamOffsetUm;
-    int32_t reverseReferenceUm;
+    int32_t backoffVelocityUmPerSecond, reverseBeamOffsetUm;
     uint32_t phaseTimeoutMs;
 };
 
@@ -20,25 +18,41 @@ template <typename Hardware>
 class LinealHomeTask {
 public:
     explicit LinealHomeTask(Hardware &hardware) : h_(hardware) {}
-    bool start(HomeEnd end, const LinealHomeConfig &config, uint32_t now) {
+    bool start(HomeEnd end, const LinealHomeConfig &config, uint32_t now,
+               uint32_t loadingTimeoutMs = 60000) {
         if (result_ == HomeResult::Running) return false;
         if (!config.phaseTimeoutMs || config.phaseTimeoutMs >= 0x80000000UL ||
             config.forwardBeamOffsetUm < 0 || config.reverseBeamOffsetUm < 0 ||
             config.forwardSeekVelocityUmPerSecond <= 0 ||
-            config.forwardSlowVelocityUmPerSecond <= 0 || config.forwardFineVelocityUmPerSecond <= 0 ||
-            config.forwardBackoffUm >= 0 || config.reverseFastVelocityUmPerSecond <= 0 ||
-            config.reverseSlowVelocityUmPerSecond <= 0 || config.reverseBackVelocityUmPerSecond >= 0 ||
-            config.reverseFineVelocityUmPerSecond <= 0 || config.phaseTimeoutMs <= 500 ||
+            config.forwardSlowVelocityUmPerSecond <= 0 || config.fineVelocityUmPerSecond <= 0 ||
+            config.backoffUm >= 0 || config.reverseFastVelocityUmPerSecond <= 0 ||
+            config.reverseSlowVelocityUmPerSecond <= 0 || config.backoffVelocityUmPerSecond <= 0 ||
+            !loadingTimeoutMs || loadingTimeoutMs > 60000 || config.phaseTimeoutMs <= 500 ||
             !h_.permitted() || h_.fault()) { result_ = HomeResult::Rejected; return false; }
+        loadingTimeoutMs_ = loadingTimeoutMs;
         cfg_ = config; result_ = HomeResult::Running;
         set(end == HomeEnd::Forward ? Phase::FBegin : Phase::RBegin, now);
+        return true;
+    }
+    // Runtime has already issued a finite, clamp-managed approach to B2.
+    void trackedApproachIssued(uint32_t now) { set(Phase::RTracked, now); }
+    // Loaded leading re-reference starts at the backoff position, with
+    // tracking intact. Never run the empty-machine raise/seek sequence.
+    bool refindLeading(const LinealHomeConfig &config, int32_t backoffUm, uint32_t now) {
+        if (!start(HomeEnd::Forward, config, now)) return false;
+        if (!h_.absoluteUm(backoffUm)) {
+            fail(HomeResult::Fault);
+            return false;
+        }
+        set(Phase::FBackoff, now);
         return true;
     }
     HomeResult tick(uint32_t now) {
         if (result_ != HomeResult::Running) return result_;
         if (!h_.permitted() || h_.fault()) return fail(HomeResult::Fault);
-        if (static_cast<uint32_t>(now - entered_) >= cfg_.phaseTimeoutMs)
-            return fail(HomeResult::TimedOut);
+        if (awaitingStock() && (h_.beam2() || h_.beam3())) return fail(HomeResult::BeamOrder);
+        if (static_cast<uint32_t>(now - entered_) >= (awaitingStock() ? loadingTimeoutMs_ : cfg_.phaseTimeoutMs))
+            return fail(awaitingStock() ? HomeResult::StockTimeout : HomeResult::TimedOut);
         int32_t travelUm;
         switch (phase_) {
         case Phase::FBegin:
@@ -87,7 +101,7 @@ public:
         case Phase::FBeam3:
             if (h_.beam3()) {
                 h_.stop();
-                if (!h_.relativeUm(cfg_.forwardBackoffUm)) return fail(HomeResult::Fault);
+                if (!h_.backoffUm(cfg_.backoffUm, cfg_.backoffVelocityUmPerSecond)) return fail(HomeResult::Fault);
                 set(Phase::FBackoff, now);
             }
             break;
@@ -100,14 +114,14 @@ public:
         case Phase::FDelayFine:
             if (elapsed(now, 500) && h_.readyForFine()) {
                 if (h_.beam3()) return fail(HomeResult::Fault);
-                if (!h_.velocityUmPerSecond(cfg_.forwardFineVelocityUmPerSecond)) return fail(HomeResult::Fault);
+                if (!h_.velocityUmPerSecond(cfg_.fineVelocityUmPerSecond)) return fail(HomeResult::Fault);
                 set(Phase::FFine, now);
             }
             break;
         case Phase::FFine:
             if (h_.beam3()) {
                 h_.stop();
-                if (!h_.setEndReferenceUm(true, cfg_.forwardReferenceUm)) return fail(HomeResult::Fault);
+                if (!h_.setEndReferenceUm(true)) return fail(HomeResult::Fault);
                 if (h_.lengthKnown()) result_ = HomeResult::Complete;
                 else {
                     if (!h_.beam1() || !h_.velocityUmPerSecond(cfg_.forwardSeekVelocityUmPerSecond))
@@ -123,6 +137,16 @@ public:
                 result_ = HomeResult::Complete;
             }
             break;
+        case Phase::RTracked: {
+            const auto status = h_.moveStatus();
+            if (status == HomeMove::Failed) return fail(HomeResult::Fault);
+            if (status == HomeMove::Complete && h_.readyForFine()) {
+                if (!h_.beam2() || !h_.velocityUmPerSecond(cfg_.reverseSlowVelocityUmPerSecond))
+                    return fail(HomeResult::Fault);
+                set(Phase::RClearBeam2, now);
+            }
+            break;
+        }
         case Phase::RBegin:
             if (!h_.absoluteUm(cfg_.reverseStartUm)) return fail(HomeResult::Fault);
             set(Phase::RMove, now); break;
@@ -168,27 +192,27 @@ public:
             break;
         case Phase::RDelayBack:
             if (elapsed(now, 500)) {
-                if (!h_.velocityUmPerSecond(cfg_.reverseBackVelocityUmPerSecond)) return fail(HomeResult::Fault);
-                set(Phase::RBackBeam2, now);
+                if (!h_.backoffUm(cfg_.backoffUm, cfg_.backoffVelocityUmPerSecond)) return fail(HomeResult::Fault);
+                set(Phase::RBackoff, now);
             }
             break;
-        case Phase::RBackBeam2:
-            if (h_.beam2()) set(Phase::RBackExtra, now);
+        case Phase::RBackoff: {
+            const HomeMove status = h_.moveStatus();
+            if (status == HomeMove::Failed) return fail(HomeResult::Fault);
+            if (status == HomeMove::Complete) set(Phase::RDelayFine, now);
             break;
-        case Phase::RBackExtra:
-            if (elapsed(now, 50)) { h_.stop(); set(Phase::RDelayFine, now); }
-            break;
+        }
         case Phase::RDelayFine:
             if (elapsed(now, 500) && h_.readyForFine()) {
                 if (!h_.beam2()) return fail(HomeResult::Fault);
-                if (!h_.velocityUmPerSecond(cfg_.reverseFineVelocityUmPerSecond)) return fail(HomeResult::Fault);
+                if (!h_.velocityUmPerSecond(cfg_.fineVelocityUmPerSecond)) return fail(HomeResult::Fault);
                 set(Phase::RFine, now);
             }
             break;
         case Phase::RFine:
             if (!h_.beam2()) {
                 h_.stop();
-                if (!h_.setEndReferenceUm(false, cfg_.reverseReferenceUm)) return fail(HomeResult::Fault);
+                if (!h_.setEndReferenceUm(false)) return fail(HomeResult::Fault);
                 result_ = HomeResult::Complete;
             }
             break;
@@ -196,6 +220,7 @@ public:
         return result_;
     }
     void cancel() { if (result_ == HomeResult::Running) fail(HomeResult::Cancelled); }
+    bool awaitingStock() const { return result_ == HomeResult::Running && phase_ == Phase::FBeam1; }
     HomeResult result() const { return result_; }
     // Only the first approach, before a backoff or reference reset.
     bool observingLeading() const {
@@ -206,11 +231,16 @@ public:
         return result_ == HomeResult::Running &&
                (phase_ == Phase::RBeam1 || phase_ == Phase::ROffset || phase_ == Phase::RClearBeam2);
     }
+    const char *phaseName() const {
+        if (phase_ <= Phase::FBeam1) return "awaitStock";
+        if (phase_ <= Phase::FBeam3) return "entry";
+        return phase_ == Phase::Measure ? "measure" : "reference";
+    }
     bool reverseReapproach() const { return phase_ == Phase::RFindBeam2; }
 private:
     enum class Phase : uint8_t { FBegin, FDelayClear, FBeam1, FOffset, FSeat, FBeam3, FBackoff,
-        FDelayFine, FFine, Measure, RBegin, RMove, RBeam1, ROffset, RChooseBeam2,
-        RFindBeam2, RRetreatDelay, RClearBeam2, RDelayBack, RBackBeam2, RBackExtra, RDelayFine, RFine };
+        FDelayFine, FFine, Measure, RTracked, RBegin, RMove, RBeam1, ROffset, RChooseBeam2,
+        RFindBeam2, RRetreatDelay, RClearBeam2, RDelayBack, RBackoff, RDelayFine, RFine };
     void set(Phase phase, uint32_t now) { phase_ = phase; entered_ = now; }
     bool elapsed(uint32_t now, uint32_t delay) const { return static_cast<uint32_t>(now - entered_) >= delay; }
     HomeResult fail(HomeResult result) { h_.stop(); return result_ = result; }
@@ -218,5 +248,5 @@ private:
     LinealHomeConfig cfg_{};
     HomeResult result_ = HomeResult::Idle;
     Phase phase_ = Phase::FBegin;
-    uint32_t entered_ = 0;
+    uint32_t entered_ = 0, loadingTimeoutMs_ = 0;
 };

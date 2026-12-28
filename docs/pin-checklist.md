@@ -26,7 +26,7 @@ for terminal types and wiring examples.
 | I/O-1 | Out, reserved | Dust nozzle solenoid | Polarity unknown. Named only, no setup or command. |
 | I/O-2 | Out | 24 V motor hub relay | Owner confirms HIGH powers hub. Startup requests LOW for 2 s then HIGH. Check relay contact arrangement. |
 | I/O-3 | In | Normally closed E-stop status | LOW trips. HIGH permits this check only. Also selected as M0–M2 E-stop input. |
-| I/O-4 | Out | Shared spindle direction | Machine commands LOW before enabling. Legacy labels LOW CW and HIGH CCW. Verify orientation separately on all drives. |
+| I/O-4 | Out | Shared spindle direction | Drilling commands LOW (CW). Verified reverse spindle test requests HIGH (CCW). Verify orientation separately on all drives. |
 | I/O-5 | Unassigned | Spare, owner confirmed | No assumed polarity. No safety relay control implemented. |
 | DI-6 | In | S1 alarm | Unverified. If grounded on fault, HIGH fault and LOW healthy. |
 | DI-7 | In | S2 VFD alarm | Unverified. If grounded on fault, HIGH fault and LOW healthy. Check VFD output configuration. |
@@ -41,13 +41,13 @@ for terminal types and wiring examples.
 | Pin | Direction | Function | Assumed logic or scaling |
 | --- | --- | --- | --- |
 | A0 | Unassigned | Possible future momentary button | Comment only. No polarity assigned. |
-| A1 | Out | S1 enable, 9/64 inch drill | HIGH enable, LOW disable. |
+| A1 | Out | S1 enable, 3.5 mm drill | HIGH enable, LOW disable. |
 | A2 | Out | S2 VFD enable, 3/8 inch burr | HIGH enable, LOW disable. |
 | A3 | Out | S3 enable, 82° countersink | HIGH enable, LOW disable. |
-| A4 | Out | Green tower light | Legacy HIGH on. Machine configures output without commanding it. |
-| A5 | Out | Yellow tower light | Legacy HIGH on. Machine configures output without commanding it. |
-| A6 | Out | Red tower light | HIGH during supervisor fault, LOW otherwise. |
-| A7 | Out, reserved | Tower buzzer | Legacy pulsed. Current build does not configure it. Polarity unconfirmed. |
+| A4 | Out | Green tower light | Provisional HIGH on. Ethernet control requires verified indicators. |
+| A5 | Out | Yellow tower light | Provisional HIGH on. Ethernet control requires verified indicators. |
+| A6 | Out | Red tower light | HIGH during supervisor fault, otherwise follows verified lamp request. |
+| A7 | Out | Tower buzzer | Provisional HIGH for beepMs. Requires verified indicators. |
 
 ## CCIO B · second board, pneumatic valves
 

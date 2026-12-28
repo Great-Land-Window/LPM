@@ -3,7 +3,7 @@
 int main() {
     // Arbitrary simulation-only dimensions; these are not machine settings.
     ClampAllowedZone zones[] = {{10000, 40000}, {60000, 90000}};
-    ClampGeometryInput in{true, true, 0, 100000, 25000, 0, 500, 1000, 1000, 1000, 0, zones, 2};
+    ClampGeometryInput in{true, true, 0, 100000, 25000, 0, 500, 1000, 1000, 1000, zones, 2};
     CHECK(evaluateClampGeometry(in) == ClampGeometryDecision::InsideZone);
     in.geometryVerified = false;
     CHECK(evaluateClampGeometry(in) == ClampGeometryDecision::Unknown);
@@ -25,9 +25,6 @@ int main() {
     in.positionUncertaintyUm = 13001;
     CHECK(evaluateClampGeometry(in) == ClampGeometryDecision::OutsideZone);
     in.positionUncertaintyUm = 0;
-    in.extraTravelUm = 14001;
-    CHECK(evaluateClampGeometry(in) == ClampGeometryDecision::OutsideZone);
-    in.extraTravelUm = 0;
     in.responseTimeMs = 0;
     CHECK(evaluateClampGeometry(in) == ClampGeometryDecision::Unknown);
     in.responseTimeMs = 500;

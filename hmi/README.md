@@ -366,8 +366,13 @@ The screen displays requested output levels. Clamps 5–8 are reserved for
 future hardware. **All off** clears the test outputs. Monitor stays read-only.
 
 The physical peer must advertise the optional [API extension](../docs/ethernet-api.md#optional-manual-pneumatic-test-v1-provisional).
-The motion-disabled pneumatic test firmware depends on separate ClearCore
-Ethernet development work. This NUC update does not include that firmware.
+Build the motion-disabled ClearCore test image from the repository root with
+
+```sh
+arduino-cli compile --fqbn ClearCore:sam:clearcore \
+  --build-property 'build.extra_flags=-DLPM_ETHERNET_COMMISSIONING -DLPM_PNEUMATIC_TEST' controller/LPM
+```
+
 Look for the `pneumatic-test-` firmware build prefix. The standard machine
 and mast-only builds omit this feature. No homing or configuration transfer
 is needed. Check the CCIO link, optics self-test and clear beams. This image

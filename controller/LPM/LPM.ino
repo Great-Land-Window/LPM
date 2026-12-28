@@ -7,6 +7,9 @@
 #include "ClearCore.h"
 #include "axis_parameters.h"
 #include "pin_definitions.h"
+#if defined(LPM_ETHERNET_COMMISSIONING) && defined(LPM_DIAGNOSTICS)
+#error "Choose either Ethernet commissioning or passive USB diagnostics"
+#endif
 #ifdef LPM_DIAGNOSTICS
 #include "bench_diagnostics.h"
 BenchDiagnostics bench;
@@ -30,14 +33,27 @@ void loop() {
 #include "startup_task.h"
 #include "runtime.h"
 
+#include "machine_ethernet.h"
 ClearCoreRuntime lpmRuntime;
+// No local calibration approval policy installed. Network transfers remain motion-locked.
+MachineEthernet hmi(lpmRuntime);
+#ifdef LPM_ETHERNET_COMMISSIONING
+#include "commissioning_monitor.h"
+CommissioningMonitor monitor(lpmRuntime);
+DiagnosticConsole console;
+#endif
 
 void setup() {
     Serial.begin(baudRate);
     lpmRuntime.initialize();
+    hmi.begin();
 }
 void loop() {
-    lpmRuntime.tick(millis());
-    // Ethernet/API handling is to be added here without blocking.
+    const uint32_t now = millis();
+    lpmRuntime.tick(now);
+    hmi.service(now);
+#ifdef LPM_ETHERNET_COMMISSIONING
+    console.service(Serial, monitor, now);
+#endif
 }
 #endif

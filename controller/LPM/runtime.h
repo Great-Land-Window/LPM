@@ -2,6 +2,8 @@
 #include <math.h>
 #include <limits.h>
 #include "drill_task.h"
+#include "calibration_curve.h"
+#include "pressure_monitor.h"
 #include "eject_task.h"
 #include "clamp_control.h"
 #include "fault_supervisor.h"
@@ -9,9 +11,27 @@
 #include "axis_driver_units.h"
 #include "machine_geometry.h"
 #include "beam_sweep.h"
+#include "forward_geometry.h"
+#include "reference_pass.h"
 #include "spindle_bank.h"
 #include "spindle_feedback.h"
 #include "startup_task.h"
+#include "mast.h"
+
+#ifdef LPM_PNEUMATIC_TEST
+#ifndef LPM_ETHERNET_COMMISSIONING
+#error "Pneumatic tests require the motion-disabled Ethernet commissioning firmware"
+#endif
+constexpr bool pneumaticBench = true;
+#else
+constexpr bool pneumaticBench = false;
+#endif
+
+#ifdef LPM_ETHERNET_COMMISSIONING
+constexpr bool mastCommissioning = true;
+#else
+constexpr bool mastCommissioning = false;
+#endif
 
 // All physical values must be confirmed before setting verified=true.
 // Logical digitalRead() result during a fault. Grounding a DI gives HIGH.
@@ -21,28 +41,40 @@ struct RuntimeToolConfig {
     uint32_t fullScaleRpm;
     bool feedbackVerified;
     AlarmLevel alarmLevel;
+    int32_t lengthOffsetUm; // signed correction in addition to spindle mounting Z
+    uint32_t minRpm, maxFeedUmPerSecond, rpmTolerancePercent;
+    uint32_t spinupTimeoutMs, rpmDeviationMs, rpmFeedbackTimeoutMs, coastMs;
+    bool reverseAllowed;
+    CalibrationCurve speed;
+    int32_t effectiveZUm() const {
+        return static_cast<int32_t>(int64_t(offsetZUm) + lengthOffsetUm);
+    }
 };
 struct RuntimeConfig {
     bool verified;
     MachineGeometry geometry;
     ClampConfig clamps;
     uint32_t fullScaleCurrentUa; // current required for 10 V at the drive
-    int32_t minPositionUm[3], maxPositionUm[3];
+    int32_t minPositionUm[3], maxPositionUm[3]; // Y/Z only, X rolls continuously
     double countsPerMm[3];
     uint32_t axisMaxVelocityUmPerSecond[3], axisMaxAccelerationUmPerSecond2[3];
     uint32_t axisEStopDecelerationUmPerSecond2[3];
     int32_t zClearanceUm;
     bool zClearanceVerified;
     uint32_t maxFeedUmPerSecond;
-    uint32_t motionTimeoutMs;
+    uint32_t motionTimeoutMs, loadingTimeoutMs;
     int32_t minimumPressureMv; // exclusive A12 cutoff, verify against gauge
-    uint32_t rpmTolerancePercent;
-    uint32_t spinupTimeoutMs, rpmDeviationMs, rpmFeedbackTimeoutMs;
-    TorqueLimits torque[3];
+    CalibrationCurve pressure;
+    uint32_t minimumMilliPsi;
+    TorqueLimits torque[3], drillTorque[3];
     RuntimeToolConfig tools[3];
     StartupConfig startup;
     LinealHomeConfig home;
     EjectConfig eject;
+    int32_t stockHeightUm; // overall profile height for trailing miter grip
+    // Local commissioning data. V1 configure cannot grant these permissions.
+    uint32_t maxJogUmPerSecond[3];
+    bool spindleTestVerified, reverseSpindleVerified, indicatorsVerified;
 };
 
 // Owner-supplied starting values. No verification or motion permission implied.
@@ -82,6 +114,15 @@ public:
     void initialize() {
         analogReadResolution(adcResolution);
         pinMode(power4hubPin, OUTPUT);
+        if (mastCommissioning) {
+            hubPower(false);
+            MotorDriver *axes[] = {&Xaxis, &Yaxis, &Zaxis};
+            for (unsigned i=0;i<3;++i) {
+                axes[i]->EnableRequest(false);
+                axes[i]->HlfbMode(MotorDriver::HLFB_MODE_HAS_BIPOLAR_PWM);
+                commissioningCarrier_[i]=axes[i]->HlfbCarrier(MotorDriver::HLFB_CARRIER_482_HZ);
+            }
+        }
         pinMode(EstopPin, INPUT);
         CcioPort.Mode(Connector::CCIO);
         CcioPort.PortOpen();
@@ -94,10 +135,26 @@ public:
         pinMode(spindleDirPin, OUTPUT);
         pinMode(spindle1EnPin, OUTPUT); pinMode(spindle2EnPin, OUTPUT); pinMode(spindle3EnPin, OUTPUT);
         pinMode(redMastPin, OUTPUT); pinMode(yellowMastPin, OUTPUT); pinMode(greenMastPin, OUTPUT);
-        for (size_t i = 0; i < CLAMP_COUNT; ++i) pinMode(clampPins[i], OUTPUT);
+        if (mastCommissioning) {
+            if (pneumaticBench) {
+                pinMode(airBurstPin, OUTPUT);
+                digitalWrite(airBurstPin, LOW);
+                if (ccioBoardCount == 3 && !CcioMgr.LinkBroken()) {
+                    for (auto pin : clampPins) {
+                        pinMode(pin, OUTPUT);
+                        digitalWrite(pin, LOW);
+                    }
+                }
+            }
+            pinMode(buzzMastPin, OUTPUT);
+            if (ccioBoardCount == 3 && !CcioMgr.LinkBroken())
+                for (unsigned i=0; i<4; ++i) mast_.steady(i,false);
+        } else {
+            for (size_t i = 0; i < CLAMP_COUNT; ++i) pinMode(clampPins[i], OUTPUT);
+        }
         pinMode(laser1Pin, OUTPUT); pinMode(laser2Pin, OUTPUT); pinMode(laser3Pin, OUTPUT);
         pinMode(beam1Pin, INPUT); pinMode(beam2Pin, INPUT); pinMode(beam3Pin, INPUT);
-        digitalWrite(laser1Pin, HIGH); digitalWrite(laser2Pin, HIGH); digitalWrite(laser3Pin, HIGH);
+        for (unsigned i=0; i<3; ++i) emitter(i,!mastCommissioning);
         pinMode(spindle1AlarmPin, INPUT); pinMode(spindle2AlarmPin, INPUT); pinMode(spindle3AlarmPin, INPUT);
         ConnectorA9.Mode(Connector::INPUT_DIGITAL);
         ConnectorA11.Mode(Connector::INPUT_DIGITAL);
@@ -107,52 +164,118 @@ public:
         const bool p1 = ConnectorA9.InterruptHandlerSet(lpmRpm1Interrupt, InputManager::CHANGE);
         const bool p3 = ConnectorA11.InterruptHandlerSet(lpmRpm3Interrupt, InputManager::CHANGE);
         InputMgr.InterruptsEnabled(true);
-        inputsReady_ = p1 && p3 && ccioBoardCount >= 3 && !CcioMgr.LinkBroken();
+        inputsReady_ = p1 && p3 && (mastCommissioning ? ccioBoardCount == 3 : ccioBoardCount >= 3) && !CcioMgr.LinkBroken();
         stopAll();
         if (!inputsReady_) supervisor_.raise(SupervisorFault::Configuration);
     }
 
-    // Called only in idle state by the future configuration/HMI layer.
-    bool configure(const RuntimeConfig &cfg) {
-        if (supervisorFault() || clamps_.tracking() || startup_.result() == StartupResult::Running ||
+    // Only independently approved settings reach this installation path.
+    bool configure(const RuntimeConfig &cfg) { return !mastCommissioning && validateOrInstall(cfg, false); }
+private:
+    // All axes must fit both driver counts and firmware coordinates.
+    // Only the gantry has physical travel endpoints.
+    static bool inRange(const RuntimeConfig &c, unsigned axis, double um) {
+        if (!axis) return um >= INT32_MIN && um <= INT32_MAX;
+        return um >= c.minPositionUm[axis] && um <= c.maxPositionUm[axis];
+    }
+    static bool inside(const RuntimeConfig &c, unsigned axis, int64_t um) {
+        if (!inRange(c, axis, um)) return false;
+        int32_t counts;
+        if (!LinearUnits::umToCounts(int32_t(um), c.countsPerMm[axis], counts)) return false;
+        const double actual = double(counts) * 1000 / c.countsPerMm[axis];
+        return inRange(c, axis, actual);
+    }
+    // Tip height = gantry Z minus the combined signed correction. The
+    // smallest correction identifies the highest tip on the shared carriage.
+    static bool sharedPark(const RuntimeConfig &c, int32_t &counts) {
+        if (c.startup.zParkUm >= 0 || c.zClearanceUm > -5000 ||
+            c.startup.zHomeOffsetUm == INT32_MIN) return false;
+        int64_t target = c.startup.zParkUm;
+        for (const auto &t : c.tools) {
+            const int64_t limit = int64_t(c.zClearanceUm) + t.offsetZUm + t.lengthOffsetUm;
+            if (limit < target) target = limit;
+        }
+        if (target < c.minPositionUm[2] || target > c.maxPositionUm[2]) return false;
+        const double scale = c.countsPerMm[2];
+        // Round toward retraction so the furthest tip never rounds above the cap.
+        if (!LinearUnits::roundedInt32(floor(target * scale / 1000.0), counts)) return false;
+        const double actual = counts * 1000.0 / scale;
+        return actual >= c.minPositionUm[2] && actual <= c.maxPositionUm[2] && actual <= target;
+    }
+    static bool validNetworkTargets(const RuntimeConfig &c) {
+        const auto &g = c.geometry;
+        if (g.beam2.zUm <= g.beam3.zUm || c.maxFeedUmPerSecond > c.axisMaxVelocityUmPerSecond[2] ||
+            !inside(c, 0, c.home.reverseStartUm) || !inside(c, 1, 0) || !inside(c, 2, 0))
+            return false;
+        for (unsigned i = 1; i < 4; ++i)
+            if (g.driveXUm[i] <= g.driveXUm[i - 1]) return false;
+        for (unsigned i = 0; i < 3; ++i) {
+            const auto &t = c.tools[i];
+            int32_t ignored;
+            if (i && (!LinearUnits::umToCounts(c.minPositionUm[i], c.countsPerMm[i], ignored) ||
+                !LinearUnits::umToCounts(c.maxPositionUm[i], c.countsPerMm[i], ignored)))
+                return false;
+            uint32_t current;
+            if (t.speed.count ? (!t.speed.read(t.minRpm, current) || !current)
+                              : uint64_t(t.minRpm) * c.fullScaleCurrentUa < t.fullScaleRpm)
+                return false;
+        }
+        return true;
+    }
+    bool validateOrInstall(const RuntimeConfig &cfg, bool checkOnly) {
+        if (networkMotion_ || supervisorFault() || clamps_.tracking() || startup_.result() == StartupResult::Running ||
             home_.result() == HomeResult::Running || eject_.result() == EjectResult::Running ||
             recovering_ || bank_.active() != SpindleBank::NoSpindle ||
-            drill_.result() == DrillResult::Running || !cfg.verified || !cfg.zClearanceVerified ||
+            drill_.result() == DrillResult::Running || (!checkOnly && (!cfg.verified || !cfg.zClearanceVerified)) ||
             cfg.axisMaxVelocityUmPerSecond[0] > xSpeedCeilingUmPerSecond ||
-            !ClampControl<ClearCoreRuntime>::valid(cfg.clamps, cfg.axisMaxVelocityUmPerSecond[0]) ||
+            !ClampControl<ClearCoreRuntime>::valid(cfg.clamps, cfg.axisMaxVelocityUmPerSecond[0], checkOnly) ||
             !cfg.fullScaleCurrentUa || cfg.fullScaleCurrentUa > 20000 ||
             !cfg.motionTimeoutMs || cfg.motionTimeoutMs >= 0x80000000UL ||
-            cfg.minimumPressureMv <= 0 || cfg.minimumPressureMv >= 10000 || !cfg.maxFeedUmPerSecond ||
-            !cfg.rpmTolerancePercent || cfg.rpmTolerancePercent >= 100 ||
-            cfg.spinupTimeoutMs <= 100 || !cfg.rpmDeviationMs || cfg.rpmFeedbackTimeoutMs <= 100 ||
-            cfg.spinupTimeoutMs >= 0x80000000UL || cfg.rpmDeviationMs >= 0x80000000UL ||
-            cfg.rpmFeedbackTimeoutMs >= 0x80000000UL || !inputsReady_) return false;
+            cfg.minimumPressureMv <= 0 || cfg.minimumPressureMv > 10000 - PressureMonitor::marginMv || !cfg.maxFeedUmPerSecond ||
+            !inputsReady_) return false;
+        if (cfg.pressure.count && (!cfg.pressure.valid() ||
+            cfg.pressure.points[cfg.pressure.count-1].x > 10000 ||
+            cfg.pressure.points[cfg.pressure.count-1].x < uint32_t(cfg.minimumPressureMv + PressureMonitor::marginMv) ||
+            cfg.minimumMilliPsi < cfg.pressure.points[0].y ||
+            uint64_t(cfg.minimumMilliPsi) + PressureMonitor::marginMilliPsi > cfg.pressure.points[cfg.pressure.count-1].y)) return false;
         if (cfg.startup.phaseTimeoutMs <= 2000 || cfg.startup.phaseTimeoutMs >= 0x80000000UL ||
             cfg.home.phaseTimeoutMs <= 500 || cfg.home.phaseTimeoutMs >= 0x80000000UL ||
             cfg.home.forwardSeekVelocityUmPerSecond <= 0 ||
-            cfg.home.forwardFineVelocityUmPerSecond <= 0 || cfg.home.forwardSlowVelocityUmPerSecond <= 0 ||
+            cfg.home.fineVelocityUmPerSecond <= 0 || cfg.home.forwardSlowVelocityUmPerSecond <= 0 ||
             cfg.home.forwardSlowVelocityUmPerSecond > cfg.home.forwardSeekVelocityUmPerSecond ||
             cfg.home.reverseSlowVelocityUmPerSecond > cfg.home.reverseFastVelocityUmPerSecond ||
-            cfg.home.forwardBackoffUm >= 0 || cfg.home.forwardBeamOffsetUm < 0 ||
+            cfg.home.backoffUm >= 0 || cfg.home.forwardBeamOffsetUm < 0 ||
             cfg.home.reverseFastVelocityUmPerSecond <= 0 || cfg.home.reverseSlowVelocityUmPerSecond <= 0 ||
-            cfg.home.reverseBackVelocityUmPerSecond >= 0 || cfg.home.reverseFineVelocityUmPerSecond <= 0 ||
+            cfg.home.backoffVelocityUmPerSecond <= 0 || !cfg.loadingTimeoutMs || cfg.loadingTimeoutMs > 60000 ||
             cfg.home.reverseBeamOffsetUm < 0 || cfg.eject.seekVelocityUmPerSecond <= 0 ||
-            cfg.eject.maxSeekDistanceUm <= 0 || !cfg.eject.advanceVelocityUmPerSecond ||
-            cfg.eject.advanceDistanceUm <= 0 || !cfg.eject.timeoutMs ||
+            !cfg.eject.advanceVelocityUmPerSecond ||
+            cfg.eject.advanceVelocityUmPerSecond > uint32_t(cfg.eject.seekVelocityUmPerSecond) ||
+            cfg.eject.releaseMarginUm < 0 || !cfg.eject.timeoutMs ||
             cfg.eject.timeoutMs >= 0x80000000UL) return false;
         for (size_t i = 0; i < 3; ++i) {
-            const TorqueLimits &t = cfg.torque[i];
+            TorqueMonitor check;
+            if (!check.configure(cfg.torque[i]) || !check.configure(cfg.drillTorque[i])) return false;
+            const RuntimeToolConfig &tool = cfg.tools[i];
+            const int64_t z = int64_t(tool.offsetZUm) + tool.lengthOffsetUm;
+            if (z < INT32_MIN || z > INT32_MAX ||
+                !tool.rpmTolerancePercent || tool.rpmTolerancePercent >= 100 ||
+                tool.spinupTimeoutMs <= 100 || !tool.rpmDeviationMs || tool.rpmFeedbackTimeoutMs <= 100 ||
+                tool.spinupTimeoutMs >= 0x80000000UL || tool.rpmDeviationMs >= 0x80000000UL ||
+                tool.rpmFeedbackTimeoutMs >= 0x80000000UL || !tool.coastMs || tool.coastMs >= cfg.motionTimeoutMs ||
+                !tool.minRpm || tool.minRpm > tool.fullScaleRpm ||
+                !tool.maxFeedUmPerSecond || tool.maxFeedUmPerSecond > cfg.maxFeedUmPerSecond ||
+                cfg.maxJogUmPerSecond[i] > cfg.axisMaxVelocityUmPerSecond[i]) return false;
+            if (tool.speed.count && (!tool.speed.valid() || tool.speed.points[0].x || tool.speed.points[0].y ||
+                tool.speed.points[tool.speed.count-1].x != tool.fullScaleRpm ||
+                tool.speed.points[tool.speed.count-1].y > cfg.fullScaleCurrentUa)) return false;
             const AlarmLevel level = cfg.tools[i].alarmLevel;
             if (level != AlarmLevel::FaultHigh && level != AlarmLevel::FaultLow) return false;
-            if (!cfg.tools[i].feedbackVerified || !cfg.tools[i].fullScaleRpm ||
-                cfg.minPositionUm[i] >= cfg.maxPositionUm[i] ||
+            if ((!checkOnly && !cfg.tools[i].feedbackVerified) || !cfg.tools[i].fullScaleRpm ||
+                (i && cfg.minPositionUm[i] >= cfg.maxPositionUm[i]) ||
                 !isfinite(cfg.countsPerMm[i]) || cfg.countsPerMm[i] <= 0.0 ||
-                !cfg.axisMaxVelocityUmPerSecond[i] || !cfg.axisMaxAccelerationUmPerSecond2[i] ||
+                !cfg.axisMaxVelocityUmPerSecond[i] || cfg.axisMaxVelocityUmPerSecond[i] > INT32_MAX ||
+                !cfg.axisMaxAccelerationUmPerSecond2[i] ||
                 !cfg.axisEStopDecelerationUmPerSecond2[i] ||
-                !isfinite(t.minimumPercent) || !isfinite(t.maximumPercent) ||
-                t.minimumPercent < -100.0f || t.maximumPercent > 100.0f ||
-                t.minimumPercent > t.maximumPercent || !t.outOfRangeDelayMs ||
-                t.outOfRangeDelayMs >= 0x80000000UL ||
                 torque_[i].status() == TorqueStatus::Fault) return false;
         }
         AxisDriverUnits drivers[3]{};
@@ -162,20 +285,21 @@ public:
                                       cfg.axisEStopDecelerationUmPerSecond2[i])) return false;
         }
         // Reject unrepresentable commands before cycling hub power or moving.
-        const LinealHomeConfig &h = cfg.home;
+        LinealHomeConfig h = cfg.home;
+        if (!resolveForward(cfg.geometry, cfg.clamps, drivers[0], h)) return false;
+        if (!inside(cfg, 0, cfg.clamps.leadingAtBeam3Um)) return false;
         const int32_t speeds[] = {h.forwardSeekVelocityUmPerSecond,
-            h.forwardFineVelocityUmPerSecond, h.forwardSlowVelocityUmPerSecond,
+            h.fineVelocityUmPerSecond, h.forwardSlowVelocityUmPerSecond,
             h.reverseFastVelocityUmPerSecond, h.reverseSlowVelocityUmPerSecond,
-            h.reverseBackVelocityUmPerSecond, h.reverseFineVelocityUmPerSecond,
+            h.backoffVelocityUmPerSecond,
             cfg.eject.seekVelocityUmPerSecond};
         int32_t converted;
         const int64_t xLimit = cfg.axisMaxVelocityUmPerSecond[0];
         for (int32_t speed : speeds) {
             if (speed < -xLimit || speed > xLimit || !drivers[0].velocity(speed, converted)) return false;
         }
-        const int32_t distances[] = {h.forwardBackoffUm, h.forwardBeamOffsetUm, h.forwardReferenceUm,
-            h.reverseStartUm, h.reverseBeamOffsetUm, h.reverseReferenceUm,
-            cfg.eject.maxSeekDistanceUm, cfg.eject.advanceDistanceUm};
+        const int32_t distances[] = {h.backoffUm, h.forwardBeamOffsetUm,
+            h.reverseStartUm, h.reverseBeamOffsetUm};
         for (int32_t distance : distances) {
             if (!drivers[0].position(distance, converted)) return false;
         }
@@ -185,12 +309,17 @@ public:
             !drivers[1].position(cfg.startup.yHomeOffsetUm, converted) ||
             !drivers[2].position(cfg.startup.zHomeOffsetUm, converted) ||
             !drivers[2].position(cfg.startup.zParkUm, converted)) return false;
+        int32_t park;
+        // Y homes while Z is at motor home. Require at least park clearance there.
+        if (!sharedPark(cfg, park) ||
+            !drivers[2].position(-cfg.startup.zHomeOffsetUm, converted) || converted > park) return false;
         {
             const uint32_t cap = ClampControl<ClearCoreRuntime>::loadingLimit(cfg.clamps, xLimit);
             if (!drivers[0].velocity(static_cast<int32_t>(cap), converted)) return false;
         }
+        if (checkOnly) return true;
         // Startup programs the drive limits and establishes the Y/Z origins.
-        bool needsStartup = cfg.startup.yHomeOffsetUm != config_.startup.yHomeOffsetUm ||
+        bool needsStartup = park != parkCounts_ || cfg.startup.yHomeOffsetUm != config_.startup.yHomeOffsetUm ||
                             cfg.startup.zHomeOffsetUm != config_.startup.zHomeOffsetUm;
         for (size_t i = 0; i < 3; ++i) {
             if (cfg.countsPerMm[i] != config_.countsPerMm[i] ||
@@ -205,11 +334,19 @@ public:
         clamps_.invalidate();
         sweep_.reset();
         linealReferenceValid_ = false;
+        if (cfg.indicatorsVerified) {
+            pinMode(buzzMastPin, OUTPUT);
+            digitalWrite(buzzMastPin, LOW);
+        }
+        parkCounts_ = park;
         config_ = cfg;
+        pressure_ = PressureMonitor{};
         for (size_t i = 0; i < 3; ++i) torque_[i].configure(cfg.torque[i]);
+        cuttingLimits_ = false;
         configured_ = true;
         return true;
     }
+public:
     bool requestStartup(uint32_t now) {
         if (!basePermitted() || clamps_.tracking() || startup_.result() == StartupResult::Running ||
             drill_.result() == DrillResult::Running ||
@@ -219,7 +356,7 @@ public:
         homed_ = false; linealReferenceValid_ = false;
         return startup_.start(config_.startup, now);
     }
-    bool requestHome(HomeEnd end, uint32_t now) {
+    bool requestHome(HomeEnd end, uint32_t now, int32_t toleranceUm = INT32_MAX) {
         if (!homed_ || !basePermitted() || startup_.result() == StartupResult::Running ||
             home_.result() == HomeResult::Running || drill_.result() == DrillResult::Running ||
             eject_.result() == EjectResult::Running ||
@@ -227,19 +364,46 @@ public:
         if (end == HomeEnd::Forward && (clamps_.tracking() || ::beam1() || ::beam2() || ::beam3())) return false;
         if (end == HomeEnd::Reverse && (!linealReferenceValid_ || !clamps_.tracking())) return false;
         if (!pressureAboveCutoff()) return false;
-        if (!home_.start(end, config_.home, now)) return false;
+        if (end == HomeEnd::Reverse) {
+            const auto &g = config_.clamps;
+            if (!clamps_.lengthKnown() || !inside(config_, 0, int64_t(g.trailingAtBeam2Um) +
+                clamps_.leadingUm() - clamps_.trailingUm())) return false;
+        }
+        LinealHomeConfig h = config_.home;
+        if (!resolveForward(config_.geometry, config_.clamps, drivers_[0], h) ||
+            !home_.start(end, h, now, config_.loadingTimeoutMs)) return false;
+        if (end == HomeEnd::Reverse && !h.reverseStartUm && !h.reverseBeamOffsetUm) {
+            const auto &c = config_.clamps;
+            // Net motor travel to the corrected B2 crossing, less approach room.
+            const int64_t travel = (int64_t(c.trailingAtBeam2Um) - clamps_.trailingUm()) *
+                                   c.linealDirection + h.backoffUm - c.uncertaintyUm;
+            int32_t current, target;
+            if (!positionUm(0, current) || travel < INT32_MIN || travel > INT32_MAX ||
+                !targetCounts(0, current, int32_t(travel), target) ||
+                !move(StartupAxis::X, target, true, now, h.reverseFastVelocityUmPerSecond)) {
+                home_.cancel();
+                return false;
+            }
+            home_.trackedApproachIssued(now);
+        }
         sweep_.reset();
+        referencePass_ = ReferencePass{};
+        trailingToleranceUm_ = toleranceUm;
+        trailingErrorUm_ = 0;
         observedEnd_ = end;
         if (end == HomeEnd::Forward) clamps_.invalidate();
         linealReferenceValid_ = false;
         return true;
     }
-    bool requestDrill(const DrillRequest &request, uint32_t now) {
+    bool requestDrill(const DrillRequest &request, uint32_t now, bool keepSpindle = false) {
         if (!homed_ || !linealReferenceValid_ || startup_.result() == StartupResult::Running ||
             home_.result() == HomeResult::Running || eject_.result() == EjectResult::Running ||
-            bank_.active() != SpindleBank::NoSpindle || !basePermitted()) return false;
-        if (!pressureAboveCutoff()) return false;
-        return drill_.start(request, now);
+            !basePermitted() || !pressureAboveCutoff()) return false;
+        if (bank_.active() != SpindleBank::NoSpindle &&
+            (!keepSpindle || !compatibleSpindle(request))) return false;
+        if (!drill_.start(request, now, keepSpindle)) return false;
+        activeTool_ = request.tool;
+        return true;
     }
     bool requestEject(uint32_t now) {
         if (!permitted() || startup_.result() == StartupResult::Running ||
@@ -255,9 +419,14 @@ public:
     ClampState clampState() const { return clamps_.state(); }
     uint32_t clampSpeedLimitUmPerSecond() const { return clamps_.tracking() ? clamps_.speedLimit() : 0; }
     uint8_t commandedClamps() const { return clamps_.commandedDown(); }
+    bool clampCommandsKnown() const { return clampCommandsKnown_; }
+    bool beamsSampled() const { return beamsSampled_; }
     bool endSlope(HomeEnd end, EndSlope &out) const {
         return linealReferenceValid_ && observedEnd_ == end &&
                sweep_.estimate(config_.geometry, config_.clamps.linealDirection, out);
+    }
+    bool referenceTravelUm(int32_t &span, int32_t &b2, int32_t &b3) const {
+        return linealReferenceValid_ && referencePass_.read(span, b2, b3);
     }
     bool measuredLengthUm(int32_t &length) const { return clamps_.measuredLengthUm(length); }
     bool linealEndsUm(int64_t &leading, int64_t &trailing) const {
@@ -280,7 +449,7 @@ public:
     }
     bool spindleRpm(size_t toolIndex, uint32_t now, uint32_t &rpm) const {
         if (toolIndex >= 3 || bank_.active() != toolIndex || !rpmValid_[toolIndex] ||
-            static_cast<uint32_t>(now - rpmSampleMs_[toolIndex]) >= config_.rpmFeedbackTimeoutMs) return false;
+            static_cast<uint32_t>(now - rpmSampleMs_[toolIndex]) >= config_.tools[toolIndex].rpmFeedbackTimeoutMs) return false;
         rpm = rpmReading_[toolIndex]; return true;
     }
     // Commanded step reference only. End-finding can reset its origin.
@@ -298,22 +467,37 @@ public:
     // Called on every loop pass. No state machine is allowed to wait in place.
     void tick(uint32_t now) {
         beams_[0] = ::beam1(); beams_[1] = ::beam2(); beams_[2] = ::beam3();
+        beamsSampled_ = inputsReady_;
         const bool eStop = estopActive();
+        if (mastCommissioning) {
+            // No job, motor recovery, spindle or clamp state machine runs here.
+            supervisor_.tick(eStop, fault(), nullptr, 0, SpindleMonitorState::Idle);
+            if (CcioMgr.LinkBroken()) supervisor_.raise(SupervisorFault::CcioLink);
+            serviceCommissioningOptics(now);
+            return;
+        }
         // Air to the clamps is vented during E-stop. Until workpiece retention
         // is confirmed, a recovered axis reference is not proof the lineal has
         // remained in place. This does not rehome the motor axes.
         if (eStop) linealReferenceValid_ = false;
         const bool motorAlert = fault();
+        if (configured_ && !supervisorFault() && cuttingLimits_ != drill_.feeding()) {
+            cuttingLimits_ = drill_.feeding();
+            for (size_t i=0; i<3; ++i)
+                if (!torque_[i].configure(cuttingLimits_ ? config_.drillTorque[i] : config_.torque[i]))
+                    supervisor_.raise(SupervisorFault::Torque);
+        }
         TorqueStatus ts[3] = {sampleTorque(Xaxis, 0, now), sampleTorque(Yaxis, 1, now), sampleTorque(Zaxis, 2, now)};
         sampleRpm(now);
         const SpindleMonitorState rpm = bank_.tick(now);
         supervisor_.tick(eStop, motorAlert, ts, 3, rpm);
         if (CcioMgr.LinkBroken()) supervisor_.raise(SupervisorFault::CcioLink);
         // Watch the selected drive through positioning, enable delay and cutting.
-        if (drill_.result() == DrillResult::Running && driveAlarm(activeTool_ - 1))
+        if ((drill_.result() == DrillResult::Running || bank_.active() != SpindleBank::NoSpindle)
+            && driveAlarm(activeTool_ - 1))
             supervisor_.raise(SupervisorFault::SpindleDrive);
         if (configured_ && !pressureAboveCutoff() &&
-            (clamps_.tracking() || recovering_ || startup_.result() == StartupResult::Running || home_.result() == HomeResult::Running ||
+            (clamps_.tracking() || networkMotion_ || bank_.active() != SpindleBank::NoSpindle || recovering_ || startup_.result() == StartupResult::Running || home_.result() == HomeResult::Running ||
              drill_.result() == DrillResult::Running || eject_.result() == EjectResult::Running))
             supervisor_.raise(SupervisorFault::Pressure);
         if (!supervisorFault() && !recovering_) {
@@ -323,34 +507,34 @@ public:
             }
             if (clamps_.state() != ClampState::Inactive) {
                 int32_t x;
-                if (!positionUm(0, x) || !clamps_.tick(now, x, beam1()) ||
+                if (!positionUm(0, x) ||
+                    !clamps_.tick(now, x, beam1()) ||
                     (bank_.active() != SpindleBank::NoSpindle && !clamps_.drillReady()))
                     clampFault();
-                else if (home_.observingLeading()) sweep_.sample(x, beams_[1], beams_[2]);
-                else if (home_.observingTrailing()) sweep_.sample(x, !beams_[1], !beams_[2]);
-                else if (home_.result() == HomeResult::Running && home_.reverseReapproach())
-                    sweep_.reset();
+                else if (home_.result() == HomeResult::Running) {
+                    referencePass_.sample(x, beam1(), beam2());
+                    if (home_.observingLeading()) sweep_.sample(x, beams_[1], beams_[2]);
+                    else if (home_.observingTrailing()) sweep_.sample(x, !beams_[1], !beams_[2]);
+                    else if (home_.reverseReapproach()) sweep_.reset();
+                }
             }
         }
         if (!supervisorFault() && pendingX_ != PendingX::None) {
-            if (now - xMoveStarted_ >= config_.motionTimeoutMs) supervisor_.raise(SupervisorFault::Clamp);
+            if (eject_.expired(now)) supervisor_.raise(SupervisorFault::Timeout);
+            else if (now - xMoveStarted_ >= config_.motionTimeoutMs) supervisor_.raise(SupervisorFault::Clamp);
             else if (!clamps_.settled()) return;
             else if (!issueX(now)) supervisor_.raise(SupervisorFault::Operation);
             else return;
         }
         if (supervisor_.fault() != SupervisorFault::None) {
             startup_.cancel(); home_.cancel(); drill_.cancel(); eject_.cancel();
-            digitalWrite(redMastPin, HIGH);
             return;
         }
-        digitalWrite(redMastPin, LOW);
         if (recovering_) {
             if (static_cast<uint32_t>(now - recoveryStarted_) >= config_.motionTimeoutMs) {
                 recovering_ = false;
-                supervisor_.raise(SupervisorFault::Operation);
-            } else if (Xaxis.HlfbState() == MotorDriver::HLFB_ASSERTED &&
-                       Yaxis.HlfbState() == MotorDriver::HLFB_ASSERTED &&
-                       Zaxis.HlfbState() == MotorDriver::HLFB_ASSERTED) {
+                supervisor_.raise(SupervisorFault::Timeout);
+            } else if (ready(StartupAxis::X) && ready(StartupAxis::Y) && ready(StartupAxis::Z)) {
                 recovering_ = false;
                 axesEnabled_ = true;
             }
@@ -359,7 +543,10 @@ public:
         if (startup_.result() == StartupResult::Running) {
             StartupResult r = startup_.tick(now);
             if (r == StartupResult::Complete) { homed_ = true; axesEnabled_ = true; }
-            else if (r != StartupResult::Running) supervisor_.raise(SupervisorFault::Operation);
+            else if (r != StartupResult::Running) supervisor_.raise(
+                r == StartupResult::LaserFault ? SupervisorFault::LaserCheckFailed :
+                r == StartupResult::Interrupted ? SupervisorFault::Interrupted :
+                r == StartupResult::TimedOut ? SupervisorFault::Timeout : SupervisorFault::Operation);
         } else if (home_.result() == HomeResult::Running) {
             HomeResult r = home_.tick(now);
             if (r == HomeResult::Complete) {
@@ -370,7 +557,13 @@ public:
                     Xaxis.VelMax(drivers_[0].velocityCountsPerSecond);
                 }
             }
-            else if (r != HomeResult::Running) supervisor_.raise(SupervisorFault::Operation);
+            else if (r == HomeResult::StockTimeout && networkMotion_) {
+                // X already stopped. The Ethernet owner holds the pending load for Resume.
+                clamps_.invalidate();
+            }
+            else if (r != HomeResult::Running) supervisor_.raise(
+                r == HomeResult::BeamOrder ? SupervisorFault::BeamOrder :
+                (r == HomeResult::TimedOut || r == HomeResult::StockTimeout) ? SupervisorFault::Timeout : SupervisorFault::Operation);
         } else if (drill_.result() == DrillResult::Running) {
             if (drill_.tick(now) == DrillResult::Fault) supervisor_.raise(SupervisorFault::Operation);
         } else if (eject_.result() == EjectResult::Running) {
@@ -379,7 +572,8 @@ public:
                 linealReferenceValid_ = false;
                 clamps_.invalidate();
             }
-            if (r != EjectResult::Running && r != EjectResult::Complete) supervisor_.raise(SupervisorFault::Operation);
+            if (r != EjectResult::Running && r != EjectResult::Complete)
+                supervisor_.raise(r == EjectResult::TimedOut ? SupervisorFault::Timeout : SupervisorFault::Operation);
         }
     }
 
@@ -390,7 +584,13 @@ public:
             home_.result() == HomeResult::Running || drill_.result() == DrillResult::Running ||
             eject_.result() == EjectResult::Running) return false;
         const SupervisorFault prior = supervisor_.fault();
-        if (prior == SupervisorFault::None) return false;
+        if (!inputsReady_ || prior == SupervisorFault::None) return false;
+        if (mastCommissioning) {
+            if (fault() || prior == SupervisorFault::CcioLink || !supervisor_.acknowledge(true)) return false;
+            mast_.fault(false);
+            return true;
+        }
+        if (prior == SupervisorFault::LaserCheckFailed && darkMask()) return false;
         if ((homed_ || prior == SupervisorFault::Pressure) && !pressureAboveCutoff()) return false;
         if (prior == SupervisorFault::SpindleDrive &&
             (!activeTool_ || driveAlarm(activeTool_ - 1))) return false;
@@ -399,10 +599,17 @@ public:
         permitted.bit.MotionCanceledMotorDisabled = true;
         permitted.bit.MotionCanceledInAlert = true;
         MotorDriver *axes[] = {&Xaxis, &Yaxis, &Zaxis};
-        for (size_t i = 0; i < 3; ++i)
-            if (axes[i]->AlertReg().reg & ~permitted.reg) return false;
-        for (size_t i = 0; i < 3; ++i) axes[i]->ClearAlerts(permitted.reg);
-        if (fault()) return false;
+        for (auto motor : axes) {
+            if (motor->AlertReg().reg & ~permitted.reg) return false;
+            // Require the disabled state before accepting fresh settled feedback.
+            if (homed_ && (motor->StatusReg().bit.ReadyState != MotorDriver::MOTOR_DISABLED ||
+                           motor->StatusReg().bit.InEStopSensor ||
+                           motor->HlfbState() != MotorDriver::HLFB_DEASSERTED ||
+                           !motor->StepsComplete())) return false;
+        }
+        for (auto motor : axes) motor->ClearAlerts(permitted.reg);
+        // ClearAlerts changes the alert register immediately. StatusReg is sampled later.
+        if (fault() || estopActive() || CcioMgr.LinkBroken()) return false;
         for (size_t i = 0; i < 3; ++i) {
             if (torque_[i].status() == TorqueStatus::Fault) {
                 torque_[i].disable();
@@ -410,6 +617,7 @@ public:
             }
         }
         if (!supervisor_.acknowledge(true)) return false;
+        mast_.fault(false);
         if (homed_) {
             recovering_ = true; recoveryStarted_ = millis();
             Zaxis.EnableRequest(true); Yaxis.EnableRequest(true); Xaxis.EnableRequest(true);
@@ -419,12 +627,24 @@ public:
 
     // Hardware operations shared by startup, homing, cycle and drill tasks.
     bool estopActive() { return !digitalRead(EstopPin); }
-    bool fault() { return Xaxis.StatusReg().bit.AlertsPresent || Yaxis.StatusReg().bit.AlertsPresent || Zaxis.StatusReg().bit.AlertsPresent; }
+    bool fault() { return Xaxis.AlertReg().reg || Yaxis.AlertReg().reg || Zaxis.AlertReg().reg; }
     bool permitted() { return basePermitted() && homed_ && axesEnabled_; }
     bool drillPermitted() { return permitted(); }
     bool drillFault() { return supervisorFault(); }
     bool supervisorFault() { return supervisor_.fault() != SupervisorFault::None; }
+    unsigned darkMask() const {
+        return unsigned(beams_[0]) | (unsigned(beams_[1]) << 1) | (unsigned(beams_[2]) << 2);
+    }
+    void emitter(unsigned channel, bool on) {
+        if (channel == 0) laser1(on);
+        else if (channel == 1) laser2(on);
+        else if (channel == 2) laser3(on);
+    }
     void safeOutputs() { stopAll(); }
+    void clearMast() {
+        if (!inputsReady_ || CcioMgr.LinkBroken()) return;
+        for (unsigned i=0; i<4; ++i) mast_.steady(i,false);
+    }
     void hubPower(bool on) { digitalWrite(power4hubPin, on ? HIGH : LOW); }
     // Used by lineal homing for a normal X stop. Startup failures are escalated
     // by tick() to the supervisor, which stops all axes and disables spindles.
@@ -435,6 +655,10 @@ public:
         clamps_.stopped();
     }
     void stopAll() {
+        clampCommandsKnown_ = false;
+        if (mastCommissioning) clearMast();
+        if (supervisorFault() && (!mastCommissioning || (inputsReady_ && !CcioMgr.LinkBroken())))
+            mast_.fault(true);
         pendingX_ = PendingX::None;
         linealReferenceValid_ = false;
         clamps_.invalidate();
@@ -461,7 +685,16 @@ public:
         return true;
     }
     bool enable(StartupAxis a) { axis(a).EnableRequest(true); return true; }
-    bool ready(StartupAxis a) { return axis(a).HlfbState() == MotorDriver::HLFB_ASSERTED; }
+    bool ready(StartupAxis a) {
+        auto &motor = axis(a);
+        const auto &state = motor.StatusReg().bit;
+        // With ASG-Position + torque, MOTOR_READY can include torque PWM.
+        // AtTargetPosition also depends on the previous move being positional.
+        return state.Enabled && state.ReadyState == MotorDriver::MOTOR_READY &&
+               !state.InEStopSensor && !state.AlertsPresent && !state.MotorInFault && !state.StepsActive &&
+               !motor.AlertReg().reg && motor.StepsComplete() &&
+               motor.HlfbState() == MotorDriver::HLFB_ASSERTED;
+    }
     bool relativeUm(StartupAxis a, int32_t um) { return moveUm(a, um, false, millis()); }
     bool absoluteUm(StartupAxis a, int32_t um) { return moveUm(a, um, true, millis()); }
     StartupMove moveStatus(StartupAxis a) {
@@ -491,11 +724,18 @@ public:
         if (moving) return Xaxis.MoveVelocity(rate);
         return stageX(PendingX::Velocity, rate, millis());
     }
-    bool relativeUm(int32_t um) { return relativeUm(StartupAxis::X, um); }
+    bool backoffUm(int32_t um, int32_t speed) {
+        int32_t counts;
+        return um < 0 && speed > 0 && drivers_[0].position(um, counts) &&
+               move(StartupAxis::X, counts, false, millis(), uint32_t(speed));
+    }
     bool absoluteUm(int32_t um) { return absoluteUm(StartupAxis::X, um); }
     HomeMove moveStatus() {
         MoveResult r = xMove_.tick(millis());
-        if (r == MoveResult::Complete) clamps_.stopped();
+        if (r == MoveResult::Complete) {
+            clamps_.stopped();
+            Xaxis.VelMax(drivers_[0].velocityCountsPerSecond);
+        }
         return r == MoveResult::Complete ? HomeMove::Complete : r == MoveResult::Running ? HomeMove::Running : HomeMove::Failed;
     }
     bool supported() const { return clamps_.supported(); }
@@ -505,51 +745,147 @@ public:
     bool wheelsRaised() const { return clamps_.state() == ClampState::Seeking; }
     bool captureLeading() {
         int32_t x;
-        return positionUm(0, x) && clamps_.captureLeading(x);
+        if (!positionUm(0, x) || !clamps_.captureLeading(x)) return false;
+        if (!config_.clamps.upperCut.milliDegreesFromSquare &&
+            !config_.clamps.lowerCut.milliDegreesFromSquare && !beam2() && !beam3())
+            referencePass_.start(x);
+        return true;
     }
-    bool setEndReferenceUm(bool forward, int32_t um) {
-        int32_t x;
-        if (!setReferenceUm(StartupAxis::X, um) || !positionUm(0, x)) return false;
+    bool setEndReferenceUm(bool forward) {
+        const auto &g = config_.clamps;
+        int64_t tip = g.leadingAtBeam3Um;
+        // Check both bounds before changing the motor reference. The independent
+        // clamp uncertainty remains a hard limit even for a generous job tolerance.
+        if (!forward) {
+            if (!clamps_.lengthKnown() || !clamps_.supported()) return clampFault();
+            const int64_t error = clamps_.trailingUm() - config_.clamps.trailingAtBeam2Um;
+            tip = clamps_.leadingUm() - error; // B2 trailing tip + signed tracked length
+            const int64_t limit = config_.clamps.uncertaintyUm;
+            if (error < -limit || error > limit) return clampFault();
+            if (error < -int64_t(trailingToleranceUm_) || error > trailingToleranceUm_) {
+                trailingErrorUm_ = int32_t(error);
+                return true; // stopped sample complete, preserve the previous anchor for review
+            }
+        }
+        if (!inside(config_, 0, tip)) return false;
+        const int32_t um = int32_t(tip);
+        int32_t x, before;
+        if (!positionUm(0, before) || !setReferenceUm(StartupAxis::X, um) || !positionUm(0, x)) return false;
+        if (forward) referencePass_.fineReference(before, x);
         if (clamps_.reference(forward, x)) return true;
         return clampFault();
     }
     bool clampManagerPermitsEject() const {
         return linealReferenceValid_ && clamps_.lengthKnown();
     }
-    bool startEjectMoveUm(int32_t um, uint32_t speedUmPerSecond, uint32_t now) {
-        int32_t rate;
-        if (speedUmPerSecond > config_.axisMaxVelocityUmPerSecond[0] || speedUmPerSecond > INT32_MAX ||
-            !drivers_[0].velocity(static_cast<int32_t>(speedUmPerSecond), rate)) return false;
-        return moveUm(StartupAxis::X, um, false, now);
+    // Round toward the exit so the estimated tail actually clears the
+    // boundary. Check the quantized endpoint before issuing either leg.
+    bool ejectCounts(int32_t distance, int32_t &counts) const {
+        const double scale = config_.countsPerMm[0];
+        if (distance <= 0 || !LinearUnits::roundedInt32(ceil(distance * scale / 1000), counts) ||
+            counts <= 0) return false;
+        const int64_t target = int64_t(Xaxis.PositionRefCommanded()) + counts;
+        const double um = target * 1000.0 / scale;
+        return target <= INT32_MAX && inRange(config_, 0, um);
+    }
+    bool planEject(int32_t &first, int32_t &total) const {
+        const auto &g = config_.clamps;
+        int32_t counts;
+        return clampManagerPermitsEject() &&
+            ejectDistances(clamps_.trailingUm(), g.linealDirection, g.trailingAtBeam2Um,
+                           g.exitXUm, g.uncertaintyUm, first, total) && ejectCounts(total, counts);
+    }
+    int32_t ejectEndCounts_ = 0, ejectSwitchCounts_ = 0;
+    bool ejectFast_ = false;
+    bool ejectBeamOk() {
+        const auto &g = config_.clamps;
+        return (clamps_.trailingUm() - g.trailingAtBeam2Um) * g.linealDirection <
+               g.uncertaintyUm || !beam2();
+    }
+    bool startTrackedEject(uint32_t now) {
+        const auto &g = config_.clamps;
+        const auto &e = config_.eject;
+        const bool right = g.linealDirection > 0;
+        const int32_t drive = config_.geometry.driveXUm[right ? 3 : 0];
+        int32_t checkpoint, total, counts;
+        if (!planEject(checkpoint, total) || !ejectBeamOk() || !ejectCounts(total, counts) ||
+            (int64_t(g.exitXUm) - drive) * g.linealDirection <= 0) return false;
+        const int32_t start = Xaxis.PositionRefCommanded();
+        ejectEndCounts_ = start + counts; // checked by ejectCounts
+        const auto &cut = right ? g.lowerCut : g.upperCut;
+        const double step = 1000.0 / drivers_[0].countsPerMm;
+        const int32_t fast = ejectFastTravel((drive - clamps_.trailingUm()) * g.linealDirection,
+            ejectSetbackUm(config_.stockHeightUm, cut.milliDegreesFromSquare),
+            e.releaseMarginUm, g.uncertaintyUm, step);
+        const uint32_t cap = uint32_t(e.seekVelocityUmPerSecond);
+        const uint32_t v = cap < clamps_.speedLimit() ? cap : clamps_.speedLimit();
+        const double reserve = ejectBrakeReserve(v, drivers_[0].accelerationCountsPerSecond2 * step,
+                                                 g.maxTickMs);
+        ejectFast_ = v > e.advanceVelocityUmPerSecond && fast > reserve + step;
+        if (!ejectFast_) return startEjectMoveUm(total, e.advanceVelocityUmPerSecond, now);
+        int32_t trigger;
+        if (!LinearUnits::roundedInt32(floor((fast - reserve) / step), trigger) ||
+            trigger <= 0 || trigger >= counts) return false;
+        ejectSwitchCounts_ = start + trigger;
+        return startEjectMoveUm(fast, v, now);
+    }
+    EjectMove trackedEjectStatus(uint32_t now) {
+        if (!ejectBeamOk()) return EjectMove::Failed;
+        if (ejectFast_ && Xaxis.PositionRefCommanded() >= ejectSwitchCounts_) {
+            const int32_t speed = int32_t(config_.eject.advanceVelocityUmPerSecond);
+            int32_t rate, target;
+            if (!drivers_[0].velocity(speed, rate) ||
+                !LinearUnits::countsToUm(ejectEndCounts_, drivers_[0].countsPerMm, target) ||
+                !clamps_.prepare(speed, now, true, target)) return EjectMove::Failed;
+            Xaxis.VelMax(rate);
+            if (!xMove_.extendAbsolute(ejectEndCounts_)) return EjectMove::Failed;
+            ejectFast_ = false;
+            return EjectMove::Running;
+        }
+        const EjectMove status = ejectMoveStatus(now);
+        return ejectFast_ && status == EjectMove::Complete ? EjectMove::Failed : status;
+    }
+    bool startEjectMoveUm(int32_t um, uint32_t speed, uint32_t now) {
+        int32_t counts;
+        return speed && speed <= config_.axisMaxVelocityUmPerSecond[0] && ejectCounts(um, counts) &&
+               move(StartupAxis::X, counts, false, now, speed);
     }
     EjectMove ejectMoveStatus(uint32_t now) {
-        MoveResult r = xMove_.tick(now);
-        if (r == MoveResult::Complete && !clamps_.settled()) return EjectMove::Running;
-        if (r == MoveResult::Complete && !clamps_.exited()) return EjectMove::Failed;
-        return r == MoveResult::Complete ? EjectMove::Complete :
-               r == MoveResult::Running ? EjectMove::Running : EjectMove::Failed;
+        const MoveResult r = xMove_.tick(now);
+        if (r == MoveResult::Complete) {
+            clamps_.stopped();
+            return clamps_.settled() ? EjectMove::Complete : EjectMove::Running;
+        }
+        return r == MoveResult::Running ? EjectMove::Running : EjectMove::Failed;
     }
+    bool exitConfirmed() { return clamps_.exited() && !beam1() && !beam2() && !beam3(); }
     void stopEject() { stop(); Xaxis.VelMax(drivers_[0].velocityCountsPerSecond); }
     void finishEject() { Xaxis.VelMax(drivers_[0].velocityCountsPerSecond); }
 
     bool validateDrill(const DrillRequest &r) {
         if (!permitted() || r.tool < 1 || r.tool > 3 || !r.spindleRpm ||
-            r.spindleRpm > config_.tools[r.tool - 1].fullScaleRpm || !r.feedUmPerSecond ||
-            r.feedUmPerSecond > config_.maxFeedUmPerSecond) return false;
+            !validSpindleSpeed(r.tool, r.spindleRpm) || !r.feedUmPerSecond ||
+            r.feedUmPerSecond > config_.tools[r.tool-1].maxFeedUmPerSecond) return false;
         if (driveAlarm(r.tool - 1)) return false;
         const RuntimeToolConfig &t = config_.tools[r.tool - 1];
-        int32_t unused, start, stop;
+        int32_t unused, start, stop, targetUm;
         uint32_t rate;
         const bool valid = holeTargetCounts(r.xUm, t.offsetXUm, unused) &&
+               LinearUnits::countsToUm(unused, config_.countsPerMm[0], targetUm) &&
+               clamps_.canDrillAt(targetUm) &&
                targetCounts(1, r.yUm, t.offsetYUm, unused) &&
-               targetCounts(2, r.zStartUm, t.offsetZUm, start) &&
-               targetCounts(2, r.zStopUm, t.offsetZUm, stop) && start != stop &&
-               targetCounts(2, clearanceUm(), t.offsetZUm, unused) &&
+               targetCounts(2, r.zStartUm, t.effectiveZUm(), start) &&
+               targetCounts(2, r.zStopUm, t.effectiveZUm(), stop) && start != stop &&
                zFeedCounts(r.feedUmPerSecond, rate);
-        if (valid) activeTool_ = r.tool;
+
         return valid;
     }
-    int32_t clearanceUm() { return config_.zClearanceUm; }
+    bool parkZ(uint32_t now) {
+        if (!configured_ || supervisorFault()) return false;
+        activeAxis_ = StartupAxis::Z;
+        Zaxis.VelMax(drivers_[2].velocityCountsPerSecond);
+        return move(StartupAxis::Z, parkCounts_, true, now);
+    }
     bool startDrillMove(DrillAxis a, int32_t um, uint32_t feed, uint32_t now) {
         if (activeTool_ < 1 || activeTool_ > 3) return false;
         const size_t index = a == DrillAxis::X ? 0 : a == DrillAxis::Y ? 1 : 2;
@@ -557,7 +893,7 @@ public:
         int32_t counts;
         if (a == DrillAxis::X) {
             if (!holeTargetCounts(um, t.offsetXUm, counts)) return false;
-        } else if (!targetCounts(index, um, index == 1 ? t.offsetYUm : t.offsetZUm, counts)) return false;
+        } else if (!targetCounts(index, um, index == 1 ? t.offsetYUm : t.effectiveZUm(), counts)) return false;
         if (a == DrillAxis::Z) {
             if (feed) {
                 uint32_t stepsPerSecond;
@@ -581,29 +917,71 @@ public:
     }
     void stopDrillMotion() { Xaxis.MoveStopAbrupt(); Yaxis.MoveStopAbrupt(); Zaxis.MoveStopAbrupt(); }
     bool startSpindle(uint8_t tool, uint32_t rpm, uint32_t now) {
-        if (!clamps_.drillReady() || tool < 1 || tool > 3 || tool != activeTool_ || bank_.active() != SpindleBank::NoSpindle) return false;
+        if (!clamps_.drillReady() || tool < 1 || tool > 3 || tool != activeTool_) return false;
+        if (bank_.active() != SpindleBank::NoSpindle)
+            return bank_.active() == size_t(tool - 1) && setRpm_ == rpm && !ccw_;
+        return armSpindle(tool, rpm, false, now);
+    }
+private:
+    friend class MachineControl;
+    // Only reuse through a reposition if the required support mask remains
+    // geometrically valid. A change in support must never bypass supervision.
+    bool compatibleSpindle(const DrillRequest &r) const {
+        if (!r.tool || r.tool > 3 || bank_.active() != size_t(r.tool - 1) ||
+            ccw_ || setRpm_ != r.spindleRpm || !clamps_.drillReady()) return false;
+        int32_t target, current;
+        int32_t counts;
+        return holeTargetCounts(r.xUm, config_.tools[r.tool-1].offsetXUm, counts)
+            && LinearUnits::countsToUm(counts, config_.countsPerMm[0], target)
+            && positionUm(0,current) && clamps_.canTraverse(int64_t(target)-current);
+    }
+    bool validSpindleSpeed(uint8_t tool, uint32_t rpm) const {
+        if (!tool || tool > 3 || !rpm) return false;
+        const auto &t = config_.tools[tool - 1];
+        uint32_t current;
+        return rpm >= t.minRpm && rpm <= t.fullScaleRpm && spindleCurrent(t, rpm, current) &&
+               static_cast<uint64_t>(rpm) * (100 + t.rpmTolerancePercent) / 100 <= UINT32_MAX;
+    }
+    bool spindleCurrent(const RuntimeToolConfig &t, uint32_t rpm, uint32_t &current) const {
+        if (t.speed.count) return t.speed.read(rpm, current) && current > 0;
+        current = static_cast<uint64_t>(rpm) * config_.fullScaleCurrentUa / t.fullScaleRpm;
+        return current > 0;
+    }
+    bool armSpindle(uint8_t tool, uint32_t rpm, bool ccw, uint32_t now) {
         const RuntimeToolConfig &t = config_.tools[tool - 1];
-        if (!t.feedbackVerified || !t.fullScaleRpm || rpm > t.fullScaleRpm) return false;
+        if (!t.feedbackVerified || !validSpindleSpeed(tool, rpm)) return false;
         if (driveAlarm(tool - 1)) {
             supervisor_.raise(SupervisorFault::SpindleDrive);
             return false;
         }
-        const uint32_t tolerance = static_cast<uint32_t>(static_cast<uint64_t>(rpm) * config_.rpmTolerancePercent / 100);
-        SpindleMonitorConfig monitor{rpm - tolerance, rpm + tolerance, config_.spinupTimeoutMs,
-                                    config_.rpmDeviationMs, config_.rpmFeedbackTimeoutMs};
+        uint32_t current;
+        if (!spindleCurrent(t,rpm,current)) return false;
+        const uint32_t tolerance = static_cast<uint32_t>(static_cast<uint64_t>(rpm) * t.rpmTolerancePercent / 100);
+        SpindleMonitorConfig monitor{rpm - tolerance, rpm + tolerance, t.spinupTimeoutMs,
+                                    t.rpmDeviationMs, t.rpmFeedbackTimeoutMs};
+        const bool retune = bank_.active() != SpindleBank::NoSpindle;
+        if (retune) {
+            if (bank_.active() != size_t(tool - 1) || ccw_ != ccw) return false;
+            bank_.stop(); // replace the monitor without pulsing the drive enable
+        }
         if (!bank_.start(tool - 1, monitor, now)) return false;
         rpmValid_[tool - 1] = false;
         ConnectorA9.InterruptEnable(false); ConnectorA11.InterruptEnable(false);
         lpmPulse1.reset(); lpmPulse3.reset();
         ConnectorA9.InterruptEnable(true); ConnectorA11.InterruptEnable(true);
-        const uint32_t current = static_cast<uint32_t>(static_cast<uint64_t>(rpm) * config_.fullScaleCurrentUa / t.fullScaleRpm);
-        digitalWrite(spindle1EnPin, LOW); digitalWrite(spindle2EnPin, LOW); digitalWrite(spindle3EnPin, LOW);
-        digitalWrite(spindleDirPin, LOW);
+        if (!retune) {
+            digitalWrite(spindle1EnPin, LOW); digitalWrite(spindle2EnPin, LOW); digitalWrite(spindle3EnPin, LOW);
+        }
+        ccw_ = ccw;
+        setRpm_ = rpm;
+        digitalWrite(spindleDirPin, ccw ? HIGH : LOW);
         analogWrite(spindleSpeedPin, current, CURRENT, MICROAMPS);
+        if (retune && !spindleEnablePending_) return true;
         spindleEnablePending_ = true;
         spindleArmStarted_ = now;
         return true;
     }
+public:
     DrillMoveStatus spindleStatus(uint32_t now) {
         if (spindleEnablePending_) {
             if (static_cast<uint32_t>(now - spindleArmStarted_) < 100) return DrillMoveStatus::Running;
@@ -620,6 +998,11 @@ public:
                s == SpindleMonitorState::SpinningUp ? DrillMoveStatus::Running : DrillMoveStatus::Failed;
     }
     void stopSpindle() {
+        if (bank_.active() != SpindleBank::NoSpindle) {
+            coastMs_ = config_.tools[bank_.active()].coastMs;
+            stoppedAt_ = millis();
+            coasting_ = true;
+        }
         spindleEnablePending_ = false;
         for (size_t i = 0; i < 3; ++i) rpmValid_[i] = false;
         digitalWrite(spindle1EnPin, LOW); digitalWrite(spindle2EnPin, LOW); digitalWrite(spindle3EnPin, LOW);
@@ -632,6 +1015,8 @@ private:
     friend class ClampControl<ClearCoreRuntime>;
     void writeWheel(size_t index, bool down) {
         digitalWrite(clampPins[index], down ? HIGH : LOW);
+        // ClampControl begins by writing all four in the same loop pass.
+        clampCommandsKnown_ = true;
     }
     bool driveAlarm(size_t index) const {
         const int pins[] = {spindle1AlarmPin, spindle2AlarmPin, spindle3AlarmPin};
@@ -641,10 +1026,10 @@ private:
         if (level == AlarmLevel::FaultLow) return digitalRead(pins[index]) == LOW;
         return true;
     }
-    bool pressureAboveCutoff() const {
-        if (!configured_) return false;
-        const int mv = analogRead(manifoldPressurePin, MILLIVOLTS);
-        return mv > config_.minimumPressureMv && mv <= 10000;
+    PressureMonitor pressure_;
+    bool pressureAboveCutoff() {
+        return configured_ && pressure_.sample(millis(), analogRead(manifoldPressurePin, MILLIVOLTS),
+            config_.minimumPressureMv, config_.pressure, config_.minimumMilliPsi);
     }
     bool basePermitted() { return configured_ && inputsReady_ && !recovering_ && !estopActive() && !fault() && !supervisorFault(); }
     TorqueStatus sampleTorque(MotorDriver &motor, size_t index, uint32_t now) {
@@ -665,12 +1050,33 @@ private:
     }
     bool targetCounts(size_t i, int32_t um, int32_t offsetUm, int32_t &counts) const {
         const int64_t target = static_cast<int64_t>(um) + offsetUm;
-        if (target < config_.minPositionUm[i] || target > config_.maxPositionUm[i]) return false;
+        if (!inRange(config_, i, target)) return false;
         const double scale = config_.countsPerMm[i];
         if (!LinearUnits::umToCounts(static_cast<int32_t>(target), scale, counts)) return false;
         // A nearest step can put the commanded point just beyond a soft limit.
         const double steppedUm = static_cast<double>(counts) * LinearUnits::umPerMm / scale;
-        return steppedUm >= config_.minPositionUm[i] && steppedUm <= config_.maxPositionUm[i];
+        return inRange(config_, i, steppedUm);
+    }
+    // Round a jog bound inward. A nearest-step absolute move to the
+    // identical coordinate may legitimately fail targetCounts().
+    bool jogTargetCounts(size_t i, bool positive, int32_t rate, int32_t &counts) const {
+        if (!i) {
+            // Bound the hardware command even if Ethernet or the loop stalls.
+            // The normal 500 ms jog lease stops this move much earlier.
+            const int64_t span = int64_t(rate) * config_.motionTimeoutMs / 1000;
+            const int64_t end = int64_t(Xaxis.PositionRefCommanded()) + (positive ? span : -span);
+            int32_t um;
+            if (!span || span > INT32_MAX || end < INT32_MIN || end > INT32_MAX ||
+                !LinearUnits::countsToUm(int32_t(end), config_.countsPerMm[0], um)) return false;
+            counts = int32_t(end);
+            return true;
+        }
+        const double scale = config_.countsPerMm[i];
+        const int32_t bound = positive ? config_.maxPositionUm[i] : config_.minPositionUm[i];
+        const double steps = bound * scale / LinearUnits::umPerMm;
+        if (!LinearUnits::roundedInt32(positive ? floor(steps) : ceil(steps), counts)) return false;
+        const double steppedUm = static_cast<double>(counts) * LinearUnits::umPerMm / scale;
+        return inRange(config_, i, steppedUm);
     }
     bool zFeedCounts(uint32_t feed, uint32_t &rate) const {
         return feed <= config_.axisMaxVelocityUmPerSecond[2] &&
@@ -707,17 +1113,19 @@ private:
         xMoveStarted_ = now;
         return !clamps_.settled() || issueX(now);
     }
-    bool move(StartupAxis a, int32_t counts, bool absolute, uint32_t now) {
-        if (a != StartupAxis::X) return task(a).start(counts, absolute, now, config_.motionTimeoutMs);
+    bool move(StartupAxis a, int32_t counts, bool absolute, uint32_t now, uint32_t cap = 0) {
+        if (a != StartupAxis::X) {
+            if (!task(a).start(counts, absolute, now, config_.motionTimeoutMs)) return false;
+            if (a == StartupAxis::Z && absolute) previewZCounts_ = counts;
+            return true;
+        }
         if (!clamps_.tracking()) return false;
         const int32_t current = Xaxis.PositionRefCommanded();
         const int64_t end = absolute ? counts : static_cast<int64_t>(current) + counts;
         int32_t targetUm, rate;
         if (end < INT32_MIN || end > INT32_MAX ||
             !LinearUnits::countsToUm(static_cast<int32_t>(end), config_.countsPerMm[0], targetUm)) return false;
-        const uint32_t limit = eject_.result() == EjectResult::Running &&
-            config_.eject.advanceVelocityUmPerSecond < clamps_.speedLimit() ?
-            config_.eject.advanceVelocityUmPerSecond : clamps_.speedLimit();
+        const uint32_t limit = cap && cap < clamps_.speedLimit() ? cap : clamps_.speedLimit();
         if (!drivers_[0].velocity(static_cast<int32_t>(limit), rate)) return false;
         Xaxis.VelMax(static_cast<uint32_t>(rate));
         const int32_t speed = static_cast<int32_t>(limit);
@@ -739,13 +1147,13 @@ private:
             ConnectorA9.InterruptEnable(false);
             bool got = lpmPulse1.takeDurationUs(width, capturedUs);
             ConnectorA9.InterruptEnable(true);
-            if (got && static_cast<uint32_t>(micros() - capturedUs) / 1000 < config_.rpmFeedbackTimeoutMs &&
+            if (got && static_cast<uint32_t>(micros() - capturedUs) / 1000 < config_.tools[active].rpmFeedbackTimeoutMs &&
                 spindlePulseDurationToRpm(width, rpm)) recordRpm(active, rpm, now);
         } else if (active == 2) {
             ConnectorA11.InterruptEnable(false);
             bool got = lpmPulse3.takeDurationUs(width, capturedUs);
             ConnectorA11.InterruptEnable(true);
-            if (got && static_cast<uint32_t>(micros() - capturedUs) / 1000 < config_.rpmFeedbackTimeoutMs &&
+            if (got && static_cast<uint32_t>(micros() - capturedUs) / 1000 < config_.tools[active].rpmFeedbackTimeoutMs &&
                 spindlePulseDurationToRpm(width, rpm)) recordRpm(active, rpm, now);
         }
     }
@@ -754,6 +1162,8 @@ private:
         bank_.sample(index, rpm, now);
     }
     AxisDriverUnits drivers_[3]{};
+    int32_t previewZCounts_ = 0;
+    int32_t parkCounts_ = 0;
     int32_t xMarkCounts_ = 0;
     PendingX pendingX_ = PendingX::None;
     int32_t pendingValue_ = 0;
@@ -764,13 +1174,45 @@ private:
     uint8_t activeTool_ = 0;
     StartupAxis activeAxis_ = StartupAxis::X;
     uint32_t lastAnalogMs_ = 0, recoveryStarted_ = 0, spindleArmStarted_ = 0;
+    uint32_t coastMs_ = 0, setRpm_ = 0, stoppedAt_ = 0;
+    bool ccw_ = false, coasting_ = false, networkMotion_ = false;
+    Mast mast_;
+    // Start once after boot or explicit fault acknowledgement. A failed
+    // optical response is diagnostic only in this motion-locked image.
+    LaserCheck optics_{LaserCheck::Timing::Startup};
+    bool opticsStarted_=false, commissioningCarrier_[3]{};
+    void serviceCommissioningOptics(uint32_t now) {
+        beamsSampled_=false;
+        if (supervisorFault()) {
+            if (opticsStarted_ && !CcioMgr.LinkBroken()) {
+                optics_.cancel(*this);
+                for (unsigned i=0;i<3;++i) emitter(i,false);
+            }
+            opticsStarted_=false;
+            return;
+        }
+        if (!opticsStarted_) opticsStarted_=optics_.start(now);
+        if (optics_.running()) {
+            optics_.tick(*this,now,true);
+            if (!optics_.running())
+                for (unsigned i=0;i<3;++i) emitter(i,true);
+        } else beamsSampled_=inputsReady_;
+    }
+public:
+    bool feedbackAvailable(unsigned i) const { return i<3 && commissioningCarrier_[i]; }
+    bool opticsPassed() const { return opticsStarted_ && optics_.passed(); }
+    const char *opticsResult() const { return opticsStarted_ ? optics_.result() : "pending"; }
+    unsigned opticsChannel() const { return optics_.channel(); }
+private:
     bool spindleEnablePending_ = false;
     MotionTask<MotorDriver> xMove_, yMove_, zMove_;
     SpindleMonitor spindles_[3];
     SpindleBank bank_;
+    bool cuttingLimits_ = false;
     TorqueMonitor torque_[3];
     bool torqueValid_[3]{};
     float torqueReading_[3]{};
+    bool clampCommandsKnown_ = false, beamsSampled_ = false;
     bool beams_[3]{};
     bool rpmValid_[3]{};
     uint32_t rpmReading_[3]{}, rpmSampleMs_[3]{};
@@ -781,5 +1223,7 @@ private:
     EjectTask<ClearCoreRuntime> eject_;
     ClampControl<ClearCoreRuntime> clamps_;
     BeamSweep sweep_;
+    int32_t trailingToleranceUm_ = INT32_MAX, trailingErrorUm_ = 0;
+    ReferencePass referencePass_;
     HomeEnd observedEnd_ = HomeEnd::Forward;
 };

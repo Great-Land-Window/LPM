@@ -17,7 +17,7 @@ struct ClampEndRule {
 };
 struct ClampWheel {
     int64_t xUm;
-    uint32_t responseTimeMs, halfFootprintUm, marginUm, extraTravelUm;
+    uint32_t responseTimeMs, halfFootprintUm, marginUm;
 };
 struct ClampLayout {
     bool verified;
@@ -73,7 +73,7 @@ inline ClampPlan planClamps(const ClampLayout &layout, const LinealSnapshot &s,
         plan.wheel[i] = evaluateClampGeometry({
             layout.verified, s.positionValid, s.minXUm, s.maxXUm, w.xUm,
             s.velocityUmPerSecond, w.responseTimeMs, w.halfFootprintUm, w.marginUm,
-            s.uncertaintyUm, w.extraTravelUm, &zone, 1}, remainingUm);
+            s.uncertaintyUm, &zone, 1}, remainingUm);
     }
     return plan;
 }

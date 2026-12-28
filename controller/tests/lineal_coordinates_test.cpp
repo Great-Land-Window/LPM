@@ -9,8 +9,8 @@ struct FakeWheels {
 int main() {
     // Nominal positions, synthetic timing approvals, footprint and stock.
     ClampConfig c{true,true,true,1,
-        {{-265000,100,1000,0,0},{-75000,100,1000,0,0},
-         {55000,100,1000,0,0},{245000,100,1000,0,0}},
+        {{-265000,100,1000,0},{-75000,100,1000,0},
+         {55000,100,1000,0},{245000,100,1000,0}},
         {{LinealProfile::Frame,LinealEnd::LowerX,0,{},true},
          {LinealProfile::Frame,LinealEnd::UpperX,0,{},true}},
         LinealProfile::Frame,{true,0},{true,0},1000000,

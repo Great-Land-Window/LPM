@@ -12,7 +12,7 @@
 
 
 // spindles 1&3 are 48V BLDC ER11 spindles, and spindle 2 is a 120V ER16 spindle
-// Tool 1: 9/64" drill bit
+// Tool 1: 3.5 mm drill bit
 // Tool 2: 3/8" burr
 // Tool 3: 82° countersink
 #define spindle1AlarmPin CLEARCORE_PIN_DI6    // logical alarm level configured per drive

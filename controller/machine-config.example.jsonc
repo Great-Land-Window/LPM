@@ -1,0 +1,457 @@
+// LPM configuration schema 2 • annotated host-test example only.
+// Synthetic values, including geometry, timings and polarities. Never commission from this file.
+// Machine coordinates use mm. X zero is spindle 2, positive to the right.
+// Read each group at its first occurrence. Repeated records use the same definitions.
+// Ethernet sends one plain JSON object per line, without this array or its comments.
+[
+  // configBegin
+  {
+    "v": 1,                                // Ethernet protocol version.
+    "id": 1,                               // Unique request number for matching replies on this connection.
+    "cmd": "configBegin",                  // Begin a complete settings transfer.
+    "revision": 2,                         // HMI settings revision. Increase it when replacing a committed configuration.
+    "schemaVersion": 2,                    // Format of these settings, independent of the Ethernet protocol version.
+    "layoutCount": 2,                      // Number of profile and end-cut combinations below.
+    "pressurePointCount": 3                // Number of pressure calibration pairs. Zero uses the raw voltage cutoff alone.
+  },
+  // general
+  {
+    "v": 1,
+    "id": 2,
+    "cmd": "configSet",                    // Stage one settings record. No motion is requested.
+    "revision": 2,
+    "seq": 1,                              // Record number within this transfer, starting at 1.
+    "section": "general",                  // Which group of settings this record supplies.
+    "lengthToleranceMm": 1,                // Allowed difference either way between job length and measured tip-to-tip length.
+    "spindleIdleMs": 10000,                // How long a retained spindle may run between holes before stopping.
+    "motionTimeoutMs": 30000,              // Overall operation deadline. Waiting for stock has its own timer.
+    "maxFeedMmPerSec": 10,                 // Machine-wide cutting feed ceiling. Each tool can impose a lower limit.
+    "fullScaleCurrentMa": 20,              // IO-0 current for a 10 V speed command across the shared 500 ohm resistor.
+    "minimumPressureMv": 4500,             // Raw manifold reading must exceed this many mV, even with a pressure curve.
+    "minimumPressurePsi": 30,              // Calibrated manifold pressure must also exceed this value. Use zero without a curve.
+    "enableIndicators": true,              // Allow HMI commands for the mast lamps and buzzer after local approval.
+    "enableSpindleTest": true              // Allow standalone spindle tests after local approval. Jogging still requires spindles off.
+  },
+  // startup
+  {
+    "v": 1,
+    "id": 3,
+    "cmd": "configSet",
+    "revision": 2,
+    "seq": 2,
+    "section": "startup",
+    "yHomeOffsetMm": 5.938,                // Signed Y travel from motor home to the point assigned machine Y zero.
+    "zHomeOffsetMm": 45.119,               // At motor home assign the negative of this distance. Roller tops define Z zero.
+    "zParkMm": -5,                         // Nominal gantry Z cap for the shared park. The longest cutter may need more retraction.
+    "zClearanceMm": -5,                    // At shared park every tip must be at or below this height (at most −5 mm).
+    "startupTimeoutMs": 30000              // Maximum wait per motor startup phase, including hub power delays.
+  },
+  // forward
+  {
+    "v": 1,
+    "id": 4,
+    "cmd": "configSet",
+    "revision": 2,
+    "seq": 3,
+    "section": "forward",
+    "loadingVelocityMmPerSec": 299.237,    // Roller speed while accepting stock and finishing the beam 1 length measurement.
+    "forwardSlowVelocityMmPerSec": 37.405, // Approach speed near beam 3 before the leading-edge backoff.
+    "forwardBeamOffsetMm": 261.832,        // Travel after beam 1 breaks before slowing for beam 3.
+    "loadingTimeoutMs": 60000,             // Time from accepted load request to beam 1 detection, at most 60000 ms.
+    "fineVelocityMmPerSec": 0.375,         // Slow forward speed for the final edge reading at either end.
+    "backoffMm": -1.122,                   // Negative X distance to reverse before either fine pass.
+    "backoffVelocityMmPerSec": 3.741       // Positive speed limit for both negative backoff moves.
+  },
+  // reverse
+  {
+    "v": 1,
+    "id": 5,
+    "cmd": "configSet",
+    "revision": 2,
+    "seq": 4,
+    "section": "reverse",
+    "reverseStartMm": 200.002,             // Absolute X motor coordinate to reach before searching for the trailing end.
+    "reverseFastVelocityMmPerSec": 598.474,// Fast feed while finding the trailing edge with beam 1.
+    "reverseSlowVelocityMmPerSec": 74.81,  // Speed for finding or clearing beam 2 before the trailing-edge backoff.
+    "reverseBeamOffsetMm": 265.273,        // Travel after beam 1 clears before checking beam 2.
+    "homingTimeoutMs": 30000               // Maximum wait for each end-finding phase except the initial stock wait.
+  },
+  // eject
+  {
+    "v": 1,
+    "id": 6,
+    "cmd": "configSet",
+    "revision": 2,
+    "seq": 5,
+    "section": "eject",
+    "ejectVelocityMmPerSec": 299.237,      // First ejection speed limit until the tracked tail passes the beam 2 checkpoint.
+    "ejectAdvanceVelocityMmPerSec": 37.405,// Final speed limit from verified beam clearance to the exit.
+    "ejectTimeoutMs": 10000                // Deadline for both ejection moves together.
+  },
+  // geometry
+  {
+    "v": 1,
+    "id": 7,
+    "cmd": "configSet",
+    "revision": 2,
+    "seq": 6,
+    "section": "geometry",
+    "drive1Xmm": -180,                     // Machine X of drive wheel 1 center, measured from spindle 2.
+    "drive2Xmm": -140,                     // Machine X of drive wheel 2 center, measured from spindle 2.
+    "drive3Xmm": -100,                     // Machine X of drive wheel 3 center, measured from spindle 2.
+    "drive4Xmm": -60,                      // Machine X of drive wheel 4 center, measured from spindle 2.
+    "beam1Xmm": -190.389,                  // Machine X of beam 1, before any end-cut correction.
+    "beam1Zmm": 43,                        // Height of beam 1 above the support rollers.
+    "beam2Xmm": 72.939,                    // Machine X of beam 2, before any end-cut correction.
+    "beam2Zmm": 57,                        // Height of beam 2 above the support rollers.
+    "beam3Xmm": 72.939,                    // Machine X of beam 3, before any end-cut correction.
+    "beam3Zmm": 32                         // Height of beam 3 above the support rollers.
+  },
+  // clamps
+  {
+    "v": 1,
+    "id": 8,
+    "cmd": "configSet",
+    "revision": 2,
+    "seq": 7,
+    "section": "clamps",
+    "linealDirection": 1,                  // Machine X direction of positive feed. Use +1 for right and -1 for left.
+    "exitXmm": -50,                        // Machine X the trailing tip must reach beyond the last drive wheel.
+    "uncertaintyMm": 0.1,                  // Allowed position error used in beam checks, clamp clearances and ejection.
+    "maxTickMs": 12                        // Longest allowed gap between clamp updates. Also included in lift planning.
+  },
+  // axis x
+  {
+    "v": 1,
+    "id": 9,
+    "cmd": "configSet",
+    "revision": 2,
+    "seq": 8,
+    "section": "axis",
+    "axis": "x",                           // Axis configured below. X feeds stock, Y and Z move the shared gantry.
+    "countsPerMm": 26.7346886,             // Commanded motor steps per mm of actual linear travel.
+    "maxVelocityMmPerSec": 897.711,        // Axis speed ceiling in either direction, subject to lower operation limits.
+    "maxAccelerationMmPerSec2": 3740.459,  // Maximum change in speed per second during normal motion.
+    "estopDecelerationMmPerSec2": 3740.459,// Axis stop ramp programmed on the controller. The hardwired E-stop remains independent.
+    "maxJogVelocityMmPerSec": 10,          // Maximum manual jog speed. Zero disables jogging this axis.
+    "minTorquePct": -50,                   // Lower signed HLFB torque threshold outside cutting feed.
+    "maxTorquePct": 50,                    // Upper signed HLFB torque threshold outside cutting feed.
+    "torqueFaultDelayMs": 200,             // Time outside the ordinary torque band before a fault.
+    "drillMinTorquePct": -25,              // Lower signed torque threshold on this axis during cutting feed only.
+    "drillMaxTorquePct": 25,               // Upper signed torque threshold on this axis during cutting feed only.
+    "drillTorqueFaultDelayMs": 20          // Time outside the cutting torque band before a fault.
+  },
+  // axis y
+  {
+    "v": 1,
+    "id": 10,
+    "cmd": "configSet",
+    "revision": 2,
+    "seq": 9,
+    "section": "axis",
+    "axis": "y",
+    "countsPerMm": 160,
+    "minPositionMm": -200,                 // Lowest gantry coordinate.
+    "maxPositionMm": 200,                  // Highest gantry coordinate.
+    "maxVelocityMmPerSec": 150,
+    "maxAccelerationMmPerSec2": 625,
+    "estopDecelerationMmPerSec2": 625,
+    "maxJogVelocityMmPerSec": 10,
+    "minTorquePct": -50,
+    "maxTorquePct": 50,
+    "torqueFaultDelayMs": 200,
+    "drillMinTorquePct": -25,
+    "drillMaxTorquePct": 25,
+    "drillTorqueFaultDelayMs": 20
+  },
+  // axis z
+  {
+    "v": 1,
+    "id": 11,
+    "cmd": "configSet",
+    "revision": 2,
+    "seq": 10,
+    "section": "axis",
+    "axis": "z",
+    "countsPerMm": 160,
+    "minPositionMm": -200,
+    "maxPositionMm": 200,
+    "maxVelocityMmPerSec": 150,
+    "maxAccelerationMmPerSec2": 625,
+    "estopDecelerationMmPerSec2": 625,
+    "maxJogVelocityMmPerSec": 10,
+    "minTorquePct": -50,
+    "maxTorquePct": 50,
+    "torqueFaultDelayMs": 200,
+    "drillMinTorquePct": -25,
+    "drillMaxTorquePct": 25,
+    "drillTorqueFaultDelayMs": 20
+  },
+  // wheel 1
+  {
+    "v": 1,
+    "id": 12,
+    "cmd": "configSet",
+    "revision": 2,
+    "seq": 11,
+    "section": "wheel",
+    "wheel": 1,                            // Clamp wheel number, 1 through 4 in physical order.
+    "xMm": -165,                           // Machine X at the center of this clamp wheel.
+    "raiseTimeMs": 10,                     // Worst measured time from release command to full lift, including valve and I/O delay.
+    "lowerTimeMs": 8,                      // Worst measured time from clamp command to contact, including valve and I/O delay.
+    "halfFootprintMm": 1,                  // Half the clamp contact length along X, measured from the wheel center.
+    "safetyMarginMm": 1                    // Extra clearance at each end beyond contact width, cut inset and uncertainty.
+  },
+  // wheel 2
+  {
+    "v": 1,
+    "id": 13,
+    "cmd": "configSet",
+    "revision": 2,
+    "seq": 12,
+    "section": "wheel",
+    "wheel": 2,
+    "xMm": -132,
+    "raiseTimeMs": 10,
+    "lowerTimeMs": 8,
+    "halfFootprintMm": 1,
+    "safetyMarginMm": 1
+  },
+  // wheel 3
+  {
+    "v": 1,
+    "id": 14,
+    "cmd": "configSet",
+    "revision": 2,
+    "seq": 13,
+    "section": "wheel",
+    "wheel": 3,
+    "xMm": -115,
+    "raiseTimeMs": 10,
+    "lowerTimeMs": 8,
+    "halfFootprintMm": 1,
+    "safetyMarginMm": 1
+  },
+  // wheel 4
+  {
+    "v": 1,
+    "id": 15,
+    "cmd": "configSet",
+    "revision": 2,
+    "seq": 14,
+    "section": "wheel",
+    "wheel": 4,
+    "xMm": -70,
+    "raiseTimeMs": 10,
+    "lowerTimeMs": 8,
+    "halfFootprintMm": 1,
+    "safetyMarginMm": 1
+  },
+  // tool 1
+  {
+    "v": 1,
+    "id": 16,
+    "cmd": "configSet",
+    "revision": 2,
+    "seq": 15,
+    "section": "tool",
+    "tool": 1,                             // Spindle number. Settings below apply to its installed cutter.
+    "offsetXmm": 0,                        // Machine X of this spindle center relative to spindle 2.
+    "offsetYmm": 0,                        // Signed mounting correction added to each requested hole Y.
+    "offsetZmm": 1,                        // Signed spindle mounting correction added to tool-tip Z targets.
+    "toolLengthOffsetMm": -0.5,            // Additional signed Z correction for this cutter. Zero means reference tool length.
+    "minRpm": 100,                         // Lowest permitted nonzero speed command for this spindle.
+    "maxRpm": 12000,                       // Highest permitted speed and endpoint of the speed command curve.
+    "maxFeedMmPerSec": 10,                 // Cutting feed ceiling for this tool, also subject to the machine limit.
+    "rpmTolerancePct": 10,                 // Allowed percentage above or below requested RPM.
+    "spinupTimeoutMs": 5000,               // Maximum wait for measured speed to reach the requested band.
+    "rpmFaultDelayMs": 500,                // Allowed continuous time outside the speed band once running.
+    "feedbackTimeoutMs": 1000,             // Maximum age of a measured RPM sample before feedback is stale.
+    "coastTimeMs": 100,                    // Wait after disabling this spindle before actions requiring it to stop.
+    "alarmActiveHigh": true,               // True when a logical HIGH read by ClearCore means a drive fault.
+    "reverseAllowed": false,               // Allow reverse direction during a standalone spindle test.
+    "speedPointCount": 0                   // Number of RPM-to-current calibration pairs. Zero uses linear scaling.
+  },
+  // tool 2
+  {
+    "v": 1,
+    "id": 17,
+    "cmd": "configSet",
+    "revision": 2,
+    "seq": 16,
+    "section": "tool",
+    "tool": 2,
+    "offsetXmm": 0,
+    "offsetYmm": 0,
+    "offsetZmm": 1,
+    "toolLengthOffsetMm": -1,
+    "minRpm": 100,
+    "maxRpm": 24000,
+    "maxFeedMmPerSec": 10,
+    "rpmTolerancePct": 10,
+    "spinupTimeoutMs": 5000,
+    "rpmFaultDelayMs": 500,
+    "feedbackTimeoutMs": 1000,
+    "coastTimeMs": 100,
+    "alarmActiveHigh": true,
+    "reverseAllowed": false,
+    "speedPointCount": 3
+  },
+  // speedPoint 2
+  {
+    "v": 1,
+    "id": 18,
+    "cmd": "configSet",
+    "revision": 2,
+    "seq": 17,
+    "section": "speedPoint",
+    "tool": 2,                             // Spindle whose command curve this point belongs to.
+    "rpm": 0,                              // Spindle speed reached at the paired output current.
+    "outputMa": 0                          // Shared IO-0 command current in mA for this spindle and RPM.
+  },
+  // speedPoint 2
+  {
+    "v": 1,
+    "id": 19,
+    "cmd": "configSet",
+    "revision": 2,
+    "seq": 18,
+    "section": "speedPoint",
+    "tool": 2,
+    "rpm": 12000,
+    "outputMa": 9
+  },
+  // speedPoint 2
+  {
+    "v": 1,
+    "id": 20,
+    "cmd": "configSet",
+    "revision": 2,
+    "seq": 19,
+    "section": "speedPoint",
+    "tool": 2,
+    "rpm": 24000,
+    "outputMa": 20
+  },
+  // tool 3
+  {
+    "v": 1,
+    "id": 21,
+    "cmd": "configSet",
+    "revision": 2,
+    "seq": 20,
+    "section": "tool",
+    "tool": 3,
+    "offsetXmm": 0,
+    "offsetYmm": 0,
+    "offsetZmm": 1,
+    "toolLengthOffsetMm": -1,
+    "minRpm": 100,
+    "maxRpm": 12000,
+    "maxFeedMmPerSec": 10,
+    "rpmTolerancePct": 10,
+    "spinupTimeoutMs": 5000,
+    "rpmFaultDelayMs": 500,
+    "feedbackTimeoutMs": 1000,
+    "coastTimeMs": 100,
+    "alarmActiveHigh": false,
+    "reverseAllowed": false,
+    "speedPointCount": 0
+  },
+  // pressurePoint
+  {
+    "v": 1,
+    "id": 22,
+    "cmd": "configSet",
+    "revision": 2,
+    "seq": 21,
+    "section": "pressurePoint",
+    "inputMv": 2000,                       // Manifold sensor voltage in mV at the calibration point.
+    "pressurePsi": 0                       // Gauge pressure measured at that voltage, in psi.
+  },
+  // pressurePoint
+  {
+    "v": 1,
+    "id": 23,
+    "cmd": "configSet",
+    "revision": 2,
+    "seq": 22,
+    "section": "pressurePoint",
+    "inputMv": 4500,
+    "pressurePsi": 30
+  },
+  // pressurePoint
+  {
+    "v": 1,
+    "id": 24,
+    "cmd": "configSet",
+    "revision": 2,
+    "seq": 23,
+    "section": "pressurePoint",
+    "inputMv": 10000,
+    "pressurePsi": 140
+  },
+  // layout sash
+  {
+    "v": 1,
+    "id": 25,
+    "cmd": "configSet",
+    "revision": 2,
+    "seq": 24,
+    "section": "layout",
+    "profile": "sash",                     // Cross section used to select these clamp and beam corrections.
+    "heightMm": 52,                        // Profile height above the bottom support rollers.
+    "minLengthMm": 450,                    // Shortest permitted tip-to-tip length for this profile and cut pair.
+    "maxLengthMm": 800,                    // Longest permitted tip-to-tip length for this layout.
+    "requiredDrillMask": 2,                // Add 1, 2, 4 and 8 for required seated wheels 1, 2, 3 and 4 respectively.
+    "leadingAngleDeg": 0,                  // Signed angle from square on the entering end. Zero means square.
+    "trailingAngleDeg": 0,                 // Signed angle from square on the last end to enter.
+    "lead1Mm": 0,                          // Unsupported length from the leading tip to usable contact for wheel 1.
+    "lead2Mm": 0,                          // Unsupported length from the leading tip to usable contact for wheel 2.
+    "lead3Mm": 0,                          // Unsupported length from the leading tip to usable contact for wheel 3.
+    "lead4Mm": 0,                          // Unsupported length from the leading tip to usable contact for wheel 4.
+    "tail1Mm": 0,                          // Unsupported length from the trailing tip to usable contact for wheel 1.
+    "tail2Mm": 0,                          // Unsupported length from the trailing tip to usable contact for wheel 2.
+    "tail3Mm": 0,                          // Unsupported length from the trailing tip to usable contact for wheel 3.
+    "tail4Mm": 0,                          // Unsupported length from the trailing tip to usable contact for wheel 4.
+    "leadingAtBeam1Mm": -190.389,          // Machine X of the leading tip when beam 1 breaks, corrected for the cut.
+    "trailingAtBeam1Mm": -190.389,         // Machine X of the trailing tip when beam 1 clears, used to measure length.
+    "leadingAtBeam3Mm": 72.939,            // Machine X of the leading tip when beam 3 breaks on the fine pass.
+    "trailingAtBeam2Mm": -99.998           // Machine X of the trailing tip when beam 2 clears on the fine pass.
+  },
+  // layout mullion
+  {
+    "v": 1,
+    "id": 26,
+    "cmd": "configSet",
+    "revision": 2,
+    "seq": 25,
+    "section": "layout",
+    "profile": "mullion",
+    "heightMm": 52,
+    "minLengthMm": 200,
+    "maxLengthMm": 800,
+    "requiredDrillMask": 2,
+    "leadingAngleDeg": 0,
+    "trailingAngleDeg": 0,
+    "lead1Mm": 0,
+    "lead2Mm": 0,
+    "lead3Mm": 0,
+    "lead4Mm": 0,
+    "tail1Mm": 0,
+    "tail2Mm": 0,
+    "tail3Mm": 0,
+    "tail4Mm": 0,
+    "leadingAtBeam1Mm": -190.389,
+    "trailingAtBeam1Mm": -190.389,
+    "leadingAtBeam3Mm": 72.939,
+    "trailingAtBeam2Mm": -99.998
+  },
+  // configCommit
+  {
+    "v": 1,
+    "id": 27,
+    "cmd": "configCommit",                 // Validate the whole image and apply it if accepted. Startup is separate.
+    "revision": 2
+  }
+]

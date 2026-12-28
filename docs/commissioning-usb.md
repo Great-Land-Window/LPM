@@ -36,10 +36,20 @@ See [OSHA hazardous energy control](https://www.osha.gov/laws-regs/regulations/s
 | `watch`, then `report` | During 10 s observe one isolated signal change and return. Report counts both transitions and the longest loop gap in this sketch. Polling can miss short edges. |
 | `faults` | Compare IO3 and DI6/7/8 with confirmed terminal states. Record raw states with E-stop engaged and released under isolation. Do not infer a working safety relay from IO3. |
 | `pressure-sample`, then `pressure` | Query after at least 0.5 s. Record 50-sample min, mean, max mV and an independent reference. Use isolated instrumentation. Do not pressurize the valve bank. |
-| `rpm` | A9/A11 logical widths and periods, A10 voltage. No fresh pulse is expected with stopped tools. Compare any isolated test stimulus against an independent reference. |
+| `rpm` | A9/A11 logical widths and periods, A10 voltage. Spindle 2 estimates below 100 RPM display as zero. Raw mV remain visible. Display zero does not establish standstill. No fresh pulse is expected with stopped tools. Compare any isolated test stimulus against an independent reference. |
 | `hlfb` or `torque` | X/Y/Z 482 Hz bipolar feedback. 125 tenths_pct means 12.5%. Static or unknown is not a torque reading. No motor power or enable is requested. |
 | `beams` | B1/B2/B3 in order. A dark receiver with its emitter off cannot prove obstruction. |
 | `outputs` | Bank, armed and active names, last requested action and optical masks. These are software observations only. |
+
+### First installed INPUTS baseline
+
+The operator reported E-stop engaged, drives unpowered and the hub relay
+off. CCIO reported three boards and link OK. IO3 read 0. DI6–8 read
+0/0/0 with drives off, so powered alarm polarity is still unknown.
+HLFB was deasserted on all axes. INPUTS never commands I/O-2 HIGH to
+power the hub. The downstream manifold transducer read 1965 mV.
+Record repeatability separately from calibration. Releasing E-stop
+can restore air and drive power. Keep hazardous energy isolated.
 
 ## Separate output checks
 
@@ -83,3 +93,26 @@ feedback validity and output measurements before developing powered
 tests. Axis direction, physical clearance, verified stop behavior,
 pressure calibration and independent safeguards remain open. This
 sketch cannot commission loaded motion or prove E-stop recovery.
+
+## macOS Arduino CLI trial
+
+From the repository root run `bash controller/mac-inputs.sh` to build and
+identify exactly one ClearCore USB port. This step passed on Apple Silicon
+with Arduino CLI 1.5.1 and ClearCore 1.7.1. It does not reset the board.
+
+Build the local uploader once with `bash controller/build-mac-bossac.sh`
+using Git, Python 3 and Xcode command line tools. This pins Arduino BOSSA
+65c1438 and inserts 10 ms between the USB send command and payload.
+The ignored controller/.mac-tools directory keeps it separate from Arduino15.
+
+Only after the isolation checks above, closing serial monitors and confirming
+the target, run `bash controller/mac-inputs.sh --upload`. This resets the
+board and writes flash. The CLI recipe points directly at the local uploader.
+Require successful verification and check help and status at 115200 baud.
+
+On this Mac the original write failed verification on 200 of 288 pages.
+Some 4096-byte blocks shifted by 45 bytes. A CLI path-only override also
+failed verification. Direct patched BOSSA with offset 0x4000 verified all
+288 pages and reset the board. Arduino CLI monitor then reported INPUTS
+(read only), CCIO=3 and link=OK. The combined CLI recipe still needs a
+hardware trial. Keep isolated on any failure and never skip verification.

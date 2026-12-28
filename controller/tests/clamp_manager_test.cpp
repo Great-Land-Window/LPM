@@ -15,8 +15,8 @@ int main() {
         {LinealProfile::Sash, LinealEnd::UpperX, 0, {5000,5000,5000,20000}, true},
         {LinealProfile::Sash, LinealEnd::LowerX, 45000, {10000,10000,10000,10000}, true}
     };
-    ClampLayout layout{true, {{-35000,100,1000,0,0}, {-15000,100,1000,0,0},
-                              {15000,100,1000,0,0}, {40000,100,1000,0,0}}, rules, 5};
+    ClampLayout layout{true, {{-35000,100,1000,0}, {-15000,100,1000,0},
+                              {15000,100,1000,0}, {40000,100,1000,0}}, rules, 5};
     LinealSnapshot s{LinealProfile::Frame, {true,45000}, {true,0}, true, -50000,50000,0,0};
     expectAll(planClamps(layout,s), Decision::InsideZone);
     s.velocityUmPerSecond = 50000;

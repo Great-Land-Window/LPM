@@ -108,7 +108,7 @@ top-level fields, including faults and reconnects. Example development build:
 ## Commissioning diagnostics v1
 
 Receive-only extension. Available in the simulator with `--bench` or
-`--diagnostics`. Hardware publication and Qt rendering are pending. See
+`--diagnostics`. The Ethernet mast commissioning build publishes this object. Qt rendering is pending. See
 [commissioning checklist](commissioning.md). No new commands. Append this
 optional member to the existing initial, periodic and event status frames.
 The nested version identifies the sample layout independently of API v1.
@@ -452,12 +452,15 @@ representable driver command. Zero jog limit disables jogging on that axis.
 - **General.** Tolerance 0–100 mm, spindle idle 1–600000 ms. Send 1 mm and
   10000 ms for the original defaults. Motion timeout bounds the operation except while awaiting beam 1.
   It restarts on acquisition. Feed ceiling cannot exceed Z maximum speed. Full-scale current
-  is 0.001–20 mA. A12 must exceed the raw cutoff (1–9999 mV) even with a
+  is 0.001–20 mA. A12 must exceed the raw cutoff (1–9900 mV) even with a
   calibrated curve. With zero pressure points send minimumPressurePsi = 0
   and report null psi. Otherwise send positive minimum psi and increasing
   pairs of 0–10000 mV and nonnegative psi. The threshold must be in the
   calibrated interval below its upper endpoint. Require both cutoffs and
   reject samples outside the curve. No pressure fault delay.
+  Allow 100 mV and 1 psi of headroom to the curve maximum for initial
+  readiness and recovery. Both margins must hold for 100 ms (raw only
+  without a curve). Sampling gaps over 25 ms restart qualification.
 - **Startup and end finding.** Travel by yHomeOffsetMm from motor home
   to Y zero at the drive roller edge. Roller tops define Z zero. At motor
   home set Z to the negative of zHomeOffsetMm and move directly to park.
@@ -731,7 +734,7 @@ in this protocol.
 ### Startup laser check
 
 Each accepted `startup` includes a nonblocking optical test before the hub
-reset. Budget about 2.4 seconds in addition to motor startup. While startup
+reset. Budget about 0.8 seconds in addition to motor startup. While startup
 is active the HMI must expect intentional dark receiver readings. Do not
 infer a load from them. A blocked path before acceptance gives `LOADED`.
 A failed optical sequence gives `LASER_CHECK_FAILED`. A newly blocked beam
@@ -837,6 +840,36 @@ a fast segment only when room remains before release. Acknowledging a
 fault after homing starts a synthetic 500 ms recovery interval with
 motion blocked. Wait for a fresh homed snapshot. See
 [production scenarios](../simulator/README.md#production-scenarios).
+
+## Ethernet mast commissioning
+
+The isolated ClearCore build advertises `features.mastCommissioning: true`
+and `features.mastPulse: true` on successful configStatus and configCommit.
+It always reports `commissioned: false` and `features.spindleTestJog: false`.
+Absent or false mastCommissioning grants no additional access. Ignore build
+strings for permissions. Forget these features on stale status or disconnect.
+
+In physical machine mode only, allow the existing Manual → Lights & beep
+controls and the `indicator` dispatch path independently of full commissioning
+when this feature is true. Require a live connection, current configStatus,
+no active operation, transfer, recovery, E-stop or fault. A saved configuration,
+startup and homing are unnecessary. After an image is committed, its
+`enableIndicators: false` disables the exception. Keep normal motion guards.
+The feature grants no access to jog, spindle, load, clamp or pneumatic tests.
+Do not enable the general controls flag. Never auto-acknowledge a fault.
+
+The endpoint accepts getPosition (unreferenced positions are null), configStatus,
+schema 2 transfer, acknowledge and indicator. Validated configuration is staged
+in RAM without approving motion. Other decoded commands return NOT_COMMISSIONED.
+Fault or detected disconnect clears manual mast requests. Fault red has priority.
+Status is sampled, so a short pulse can finish between messages.
+
+The optional diagnostics v1 additions are `laserCheck` (pending, running, pass,
+unexpected receiver pattern, expected all dark or aborted) and `laserChannel`
+(1–3, meaningful during a test or on failure). Beam status is unknown while
+checking or faulted. The isolated check runs after boot when fault-free or
+after explicit acknowledgement, independently of client connection. A failed
+check remains visible for troubleshooting and grants no additional permissions.
 
 ## Mast pulse patterns
 
@@ -982,7 +1015,7 @@ separately because an idle machine can still have a running spindle.
 | trailingErrorMm | Optional signed tracking discrepancy in mm. Retained across reconnect while ejection is required after a trailing mismatch. |
 | recovering | Optional boolean. ClearCore is waiting for all axis servos to settle. Disable motion controls. |
 | cancelPending, ejectRequired | Optional booleans. Finishing the final hole, or loaded job abandoned. See [Cancel](#cancel-and-loaded-stock). |
-| pressurePsi | Manifold pressure or null until calibrated |
+| pressurePsi | Mean of up to five calibrated samples at least 10 ms apart. Low readings clear history immediately. Null outside the curve or without calibration. |
 | loadId, lengthRejected, pausePending | Current measured load or null, controller mismatch latch, pending hold after the current action |
 | spindleRpm, activeTool, direction | Array in tool order, active tool number and rotation. Inactive or unavailable feedback is null. ClearCore reports valid spindle 2 readings below 100 RPM as zero for display only. This cannot establish standstill. |
 | axes | x/y/z objects with positionMm, torquePct (signed % peak or null), state (disabled, holding, moving, fault) |
@@ -1093,6 +1126,17 @@ It can never activate an output. Return complete and immediate status on
 changes. The HMI renews while the test page has focus and requests all off
 on exit. Clear on timeout, disconnect, E-stop, fault or blocked beam. Require
 a fresh ON after recovery. Never restore automatically.
+
+On ClearCore the optional `pneumatic-test-` image publishes nine nulls
+until the optical check passes, while any beam is blocked, during configuration
+transfer or while an interlock prevents activation. The HMI shows unavailable
+channels as dashes. An OFF or all-off request remains valid during lockout.
+A channel ON or heartbeat can return `NOT_READY` or `BUSY` (transfer).
+The lease covers the group. Each accepted channel ON renews it, and a renewal
+without active outputs has no effect. Expiry uses unsigned controller uptime.
+After a disconnect a new client inherits no output requests. While any test
+is active, configuration changes and other output commands return `BUSY`.
+The mast-only and normal images omit the feature and reject pneumatic requests.
 
 The motion-disabled pneumatic bench build requires a healthy three-board
 CCIO link and clear, tested optics. It needs no configuration transfer or

@@ -1,54 +1,80 @@
-#define CHECK(c) do { if (!(c)) __builtin_trap(); } while (0)
+#include <assert.h>
 #include "../LPM/eject_task.h"
+
 struct FakeEject {
-    bool allowed = true, alarm = false, beam = true;
-    int32_t position = 0;
-    int stops = 0, moves = 0;
-    bool managerReady = true;
-    bool clampManagerPermitsEject() { return managerReady; }
-    bool permitted() { return allowed; }
-    bool fault() { return alarm; }
-    bool beam2() { return beam; }
-    int32_t mark = 0;
-    void markX() { mark = position; }
-    bool valid = true;
-    bool xTravelUm(int32_t &um) { um = position - mark; return valid; }
-    bool velocityUmPerSecond(int32_t) { return true; }
-    void stopEject() { ++stops; }
-    void finishEject() {}
-    bool startEjectMoveUm(int32_t, uint32_t, uint32_t) { ++moves; return true; }
-    EjectMove ejectMoveStatus(uint32_t) { return EjectMove::Complete; }
+    int32_t tail = 0;
+    uint32_t speed = 0;
+    bool blocked = false, ready = true, clear = true, finished = false;
+    EjectMove move = EjectMove::Complete;
+    bool permitted() { return true; }
+    bool fault() { return false; }
+    bool clampManagerPermitsEject() { return ready; }
+    bool beam2() { return blocked; }
+    bool exitConfirmed() { return clear; }
+    bool startTrackedEject(uint32_t) { return ready; }
+    EjectMove trackedEjectStatus(uint32_t) { return move; }
+    bool planEject(int32_t &first, int32_t &total) {
+        return ejectDistances(tail, 1, 100, 350, 10, first, total);
+    }
+    bool startEjectMoveUm(int32_t distance, uint32_t velocity, uint32_t) {
+        tail += distance;
+        speed = velocity;
+        return true;
+    }
+    EjectMove ejectMoveStatus(uint32_t) { return move; }
+    void stopEject() { speed = 0; }
+    void finishEject() { finished = true; }
 };
+
 int main() {
     FakeEject h;
     EjectTask<FakeEject> task(h);
-    EjectConfig c{1000, 100, 500, 250, 1000};
-    CHECK(task.start(c, 0));
-    task.tick(0); h.position = 50; task.tick(1);
-    h.beam = false; task.tick(2); task.tick(3);
-    CHECK(task.tick(4) == EjectResult::Complete && h.moves == 1);
-    h.beam = true; h.position = 0;
-    CHECK(task.start(c, 10)); task.tick(10); h.position = 100;
-    CHECK(task.tick(11) == EjectResult::Fault);
-    h.position = 0;
-    CHECK(task.start(c, 20)); task.tick(20);
-    CHECK(task.tick(1020) == EjectResult::TimedOut);
-    CHECK(task.start(c, 1030)); task.cancel();
-    CHECK(task.result() == EjectResult::Cancelled);
-    CHECK(task.start(c, 1031)); task.tick(1031);
-    h.valid = false;
-    CHECK(task.tick(1032) == EjectResult::Fault && h.moves == 1);
-    h.managerReady = false;
-    CHECK(!task.start(c, 1033) && task.result() == EjectResult::Rejected);
-    h.managerReady = true;
-    h.beam = false;
-    CHECK(task.start(c, 1034));
-    task.tick(1034); task.tick(1035);
-    CHECK(h.moves == 2);
-    const int previousStops = h.stops;
-    h.managerReady = false;
-    CHECK(task.tick(1036) == EjectResult::Fault && h.stops == previousStops + 1);
-    c.advanceDistanceUm = 0;
-    h.managerReady = true;
-    CHECK(!task.start(c, 1040));
+    EjectConfig c{1200000, 300000, 1000, 0};
+    assert(ejectSetbackUm(68500,45000) == 68500);
+    assert(ejectSetbackUm(79000,-45000) == 79000);
+    assert(ejectFastTravel(376000,ejectSetbackUm(0,45000),30000,100,38) == 0);
+    assert(ejectFastTravel(376000,68500,30000,100,38) == 277361);
+    assert(ejectFastTravel(18000,0,30000,100,38) == 0);
+    assert(ejectBrakeReserve(1200000,2992368,10) == 252613);
+    int32_t first, total;
+    assert(ejectDistances(10, -1, -100, -350, 10, first, total) && first == 120 && total == 360);
+    assert(!ejectDistances(0, 1, 100, 110, 10, first, total));
+    assert(task.start(c, 0));
+    h.blocked = true;
+    task.tick(1);
+    assert(h.tail == 110 && h.speed == 1200000);
+    h.move = EjectMove::Running;
+    assert(task.tick(2) == EjectResult::Running);
+    h.blocked = false;
+    h.move = EjectMove::Complete;
+    task.tick(3);
+    task.tick(4);
+    assert(h.tail == 350 && h.speed == 300000);
+    assert(task.tick(5) == EjectResult::Complete && h.finished);
+    h = FakeEject{};
+    h.tail = 180;
+    h.clear = false;
+    assert(task.start(c, 10));
+    task.tick(11);
+    assert(h.tail == 180);
+    task.tick(12);
+    assert(h.tail == 350 && h.speed == 300000);
+    assert(task.tick(13) == EjectResult::Fault && !h.finished && !h.speed);
+    h = FakeEject{};
+    assert(task.start(c, 20));
+    task.tick(21);
+    h.blocked = true;
+    assert(task.tick(22) == EjectResult::Fault && !h.speed);
+    h = FakeEject{};
+    assert(task.start(c, 30));
+    task.tick(31);
+    h.ready = false;
+    assert(task.tick(32) == EjectResult::Fault && !h.speed);
+    assert(!task.start(c, 33));
+    h.ready = true;
+    assert(task.start(c, 40));
+    assert(task.tick(1040) == EjectResult::TimedOut);
+    assert(task.start(c, 1050));
+    task.cancel();
+    assert(task.result() == EjectResult::Cancelled);
 }

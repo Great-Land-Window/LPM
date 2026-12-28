@@ -4,9 +4,21 @@ LPM is a planned replacement controller for a lineal processing machine. The
 machine moves a lineal through driven wheels on the X axis, positions a shared
 Y/Z gantry, and uses three spindles to drill or machine the lineal.
 
-This repository contains early ClearCore firmware and design documentation for
-the replacement controller. The active sketch uses tick-driven operations and
-is not validated for machine use. The HMI and simulator are not implemented yet.
+This repository contains early ClearCore firmware and a local TCP simulator.
+The active sketch uses tick-driven operations and is not validated for
+machine use. The [machine TCP endpoint](controller/README.md#machine-ethernet)
+implements the v1 commands with motion locked out by the default configuration.
+The [Qt touchscreen HMI](hmi/README.md) defaults to the local simulator and provides explicit ClearCore monitor and machine modes.
+
+A separate [ClearCore bench sketch](controller/README.md#read-only-ethernet-bench)
+provides read-only TCP status and position polling.
+
+## Local Ethernet API
+
+Run `python3 -m simulator` in the repository root. From a second terminal
+run `python3 -m simulator.demo` to exercise a simulated job. See the
+[v1 JSON contract](docs/ethernet-api.md) and
+[simulator guide](simulator/README.md) for testing, faults and GUI integration.
 
 Use **millimeters (mm)** for drawings, jobs, configuration, operator displays
 and external commands and status. Firmware represents linear dimensions in
@@ -34,11 +46,10 @@ Set Serial Monitor to 115200 baud and Newline, then send `help` and `status`.
 
 ## Current direction
 
-- An Intel NUC touchscreen HMI, likely written with Qt, will communicate with
-  ClearCore over Ethernet.
+- The Qt touchscreen HMI targets an Intel NUC. It communicates with ClearCore over Ethernet.
 - ClearCore will own low-level motion, I/O, interlocks, and machine state.
-- The first HMI and simulator scope is diagnostics, recovery, manual jogging,
-  and guided calibration—not automatic production processing.
+- The simulator exercises diagnostics, manual commands and production job
+  workflows offline. Guided touch-off can be rehearsed in simulation. Physical commissioning is pending.
 - A future data-matrix barcode supplies job data. ClearCore independently
   measures the loaded lineal with laser beams before machining.
 

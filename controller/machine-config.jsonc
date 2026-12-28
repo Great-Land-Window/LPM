@@ -21,7 +21,7 @@
     "maxFeedMmPerSec": 5,                 // SET  Cutting feed ceiling (300 mm/min). Verify each cutter at its own lower or equal limit.
     "fullScaleCurrentMa": 20,             // SET  IO-0 sends 20 mA for a 10 V speed command across 500 ohms. Verify each RPM curve separately.
     "minimumPressureMv": 4500,            // VERIFY  Strictly above 4500 mV. Recheck against 30 psi on A-12 with the 499 ohm shunt.
-    "minimumPressurePsi": 30,             // SET  Require more than 30 psi on the machine side. Gauge calibration remains provisional.
+    "minimumPressurePsi": 30,             // SET  Require more than 30 psi on the machine side. 0–100 psi sensor. Replace broken gauge before verifying curve.
     "enableIndicators": true,             // SET  Allow HMI lamp and buzzer commands after local approval. Verify pulse timing and duty limits.
     "enableSpindleTest": true             // SET  Allow unloaded standalone RPM tests after local approval. Test jog requires explicit opt-in. Keep off during touch-off.
   },

@@ -14,6 +14,8 @@ int main() {
     capture.reset();
     capture.onEdge(true, 3250);
     CHECK(!capture.takeDurationUs(duration));
+    CHECK(spindle2FeedbackMvToRpm(10, rpm) && rpm == 24 && spindle2DisplayRpm(rpm) == 0);
+    CHECK(spindle2DisplayRpm(99) == 0 && spindle2DisplayRpm(100) == 100);
     CHECK(spindle2FeedbackMvToRpm(5000, rpm) && rpm == 12000);
     CHECK(spindle2FeedbackMvToRpm(10000, rpm) && rpm == 24000);
     CHECK(!spindle2FeedbackMvToRpm(-1, rpm));

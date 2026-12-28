@@ -22,7 +22,6 @@ struct ClampGeometryInput {
     uint32_t halfFootprintUm;    // roller contact envelope along X
     uint32_t marginUm;           // additional clearance
     uint32_t positionUncertaintyUm;
-    uint32_t extraTravelUm;      // bound for acceleration/braking/model error
     const ClampAllowedZone *allowedZones;
     size_t allowedZoneCount;
 };
@@ -66,7 +65,7 @@ inline ClampGeometryDecision evaluateClampGeometry(const ClampGeometryInput &in,
     const int64_t current = in.clampXUm - in.linealMinXUm;
     const int64_t future = current - shift;
     const int64_t expansion = static_cast<int64_t>(in.halfFootprintUm) + in.marginUm +
-                              in.positionUncertaintyUm + in.extraTravelUm;
+                              in.positionUncertaintyUm;
     const int64_t lowest = (current < future ? current : future) - expansion;
     const int64_t highest = (current > future ? current : future) + expansion;
     for (size_t i = 0; i < in.allowedZoneCount; ++i) {

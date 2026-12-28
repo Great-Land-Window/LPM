@@ -3,7 +3,7 @@
 
 // Front view, spindle 2 at X=0. Physical dimensions are provisional until
 // measured. This ceiling applies even when a job requests a higher speed.
-constexpr uint32_t xSpeedCeilingUmPerSecond = 1000000;
+constexpr uint32_t xSpeedCeilingUmPerSecond = 1500000;
 
 struct BeamXZ {
     int32_t xUm, zUm;

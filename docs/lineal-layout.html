@@ -55,13 +55,14 @@ footer{max-width:96ch}
 <p>The stick enters from the left. Move its leading end to the right to bring larger hole coordinates over spindle 2.</p>
 <section>
 <header>
-<label for="material">Material</label>
+<label for="material">Clamp track</label>
 <select id="material">
 <option value="frame" data-height="61">Frame · 61 mm</option>
 <option value="mullion" data-height="52">Mullion · 52 mm</option>
 <option value="sash" data-height="52">Sash · 52 mm</option>
 <option value="doorSash" data-height="69">Door sash · 69 mm</option>
 </select>
+<label>Full height <input id="fullHeight" type="number" step="0.1" placeholder="Unknown" style="width:7em;display:inline"> mm</label>
 <span id="stroke"></span>
 </header>
 <header>
@@ -85,6 +86,7 @@ footer{max-width:96ch}
 <g clip-path="url(#window)">
 <g id="stock">
 <clipPath id="outline"><polygon id="clipStock"/></clipPath>
+<polygon id="profileLip" fill="#d7e4f6" stroke="#5074a9" stroke-dasharray="4 3"/>
 <polygon id="bodyStock" fill="#e0efec"/>
 <g clip-path="url(#outline)">
 <rect id="trailingBuffer" fill="#fce1b4"/>
@@ -101,7 +103,7 @@ footer{max-width:96ch}
 <text x="500" y="404">Machine X increases to the right →</text>
 </svg>
 </div>
-<div class="legend"><span><i style="background:#fce1b4"></i>Buffer at each end of the top face</span>
+<div class="legend"><span><i style="background:#fce1b4"></i>Buffer at each end of the clamp track</span>
 <span><i style="background:#00766a"></i>Clamp center between the buffers</span>
 <span><i style="background:#5074a9"></i>Beam along Y</span></div>
 <div class="buffer">
@@ -162,8 +164,8 @@ footer{max-width:96ch}
 
 </section>
 <footer>
-<p><b>Illustration only.</b> The length control spans 330–2,000 mm. Changing length holds the leading tip fixed where possible. Hole X starts at the furthest leading tip. Beam shortcuts use the cut at each beam height, rounded to 0.1 mm. The amber bands extend equally inward from each end of the top face. Each green bar shows where the clamp center clears both buffers. The vertical line shows the current position. The handoff limit is the largest equal buffer that leaves no gap between neighboring green bars. At that limit the narrowest handoff has zero overlap distance. This drawing omits valve movement time. The firmware also accounts for valve timing, feed speed, wheel footprint and profile-specific clearances. Wheel colors illustrate distance only. They do not indicate valve commands or permission to drill.</p>
-<p>Wheel X positions and beam X/Z coordinates use the provisional front view. The drawing assumes a flat top at the selected height and a roller surface at machine Z = 8 mm. The 64 mm clamp wheels move from an estimated 75 mm above the rollers down to the stock, with 25 mm available travel. Drive wheel sizes are schematic. C1–C4 are clamps and D1–D4 are drive wheels, numbered left to right. D1–D4 are drawn below for clarity. They drive the back face against compliant front idlers. Separate free rollers spaced 127 mm (5 inches) on center support the bottom and extend beyond both ends of the machine.</p>
+<p><b>Illustration only.</b> The length control spans 330–2,000 mm. Changing length holds the leading tip fixed where possible. Hole X starts at the furthest leading tip. Beam shortcuts use the cut at each beam height, rounded to 0.1 mm. The amber bands extend equally inward from each end of the clamp track. Each green bar shows where the clamp center clears both buffers. The vertical line shows the current position. The handoff limit is the largest equal buffer that leaves no gap between neighboring green bars. At that limit the narrowest handoff has zero overlap distance. This drawing omits valve movement time. The firmware also accounts for valve timing, feed speed, wheel footprint and profile-specific clearances. Wheel colors illustrate distance only. They do not indicate valve commands or permission to drill.</p>
+<p>Wheel X positions and beam X/Z coordinates use the provisional front view. The material selector gives the clamp track height above roller zero. The editable full height shows a higher feature behind the wheels in blue. The drawing assumes the same straight cut continues up that feature. With full height blank, tip positions use the track as an approximation and dashed lines extend the cuts to B2 where needed. Confirm optical interception on the real section. The 64 mm clamp wheels move from an estimated 75 mm above the rollers down to the stock, with 25 mm available travel. Drive wheel sizes are schematic. C1–C4 are clamps and D1–D4 are drive wheels, numbered left to right. D1–D4 are drawn below for clarity. They drive the back face against compliant front idlers. Separate free rollers spaced 127 mm (5 inches) on center support the bottom and extend beyond both ends of the machine.</p>
 </footer>
 </main>
 <script>
@@ -181,10 +183,16 @@ for(let x=-400;x<=400;x+=100){
   add('axis','path',{d:'M'+(500+x)+' 80v277',stroke:'#dbe4e6','stroke-dasharray':'3 5'});
   label('axis',500+x,373,signed(x));
 }
-const bedZ=8, bedY=240-bedZ;
+const bedZ=0, bedY=232;
 const wheelRadius=32, raisedHeight=75, strokeMm=25;
 const material=el('material');
 const profileHeight=()=>Number(material.selectedOptions[0].dataset.height);
+const fullHeight=el('fullHeight');
+const tipHeight=()=>fullHeight.value && fullHeight.validity.valid ? Number(fullHeight.value) : profileHeight();
+const savedHeights={frame:68.5,mullion:77.7,sash:79,doorSash:94.4};
+fullHeight.value=savedHeights[material.value];
+fullHeight.min=profileHeight();
+fullHeight.oninput=()=>{savedHeights[material.value]=fullHeight.value; render()};
 let lengthMm=Number(el('lengthMm').value);
 function drawScale(){
   el('ticks').replaceChildren();
@@ -206,20 +214,21 @@ drives.forEach((x,i)=>{
   label('wheels',500+x,321,signed(x),'label');
 });
 [[1,-308,43,143,90],[2,37,57,643,80],[3,37,32,665,128]].forEach(([id,x,z,tx,ty])=>{
-  const cx=500+x,cy=240-z;
+  const cx=500+x,cy=bedY-z;
   add('beams','path',{d:'M'+cx+' '+cy+'L'+tx+' '+(ty+6),stroke:'#5074a9',fill:'none'});
   add('beams','circle',{cx,cy,r:6,fill:'#5074a9',stroke:'white','stroke-width':2});
   label('beams',tx,ty,'B'+id+' ('+signed(x)+', '+z+')');
 });
 // Local X runs from the trailing tip at -lengthMm to the leading tip at 0.
-// SVG Y = 240 - Z. Both slopes use the same signed machine convention.
+// SVG Y = 232 - Z. Both slopes use the same signed machine convention.
 function edge(key){
   const angle=Number(el(key+'Base').value)+Number(el(key+'Trim').value);
   // Remove trigonometric roundoff at exact buffer boundaries such as 45°.
   const height=profileHeight();
   const dx=Number((height*Math.tan(angle*Math.PI/180)).toFixed(9));
   const left=key==='trailing';
-  const bottom=left ? -lengthMm-Math.min(dx,0) : -Math.max(dx,0);
+  const tipShift=dx*tipHeight()/height;
+  const bottom=left ? -lengthMm-Math.min(tipShift,0) : -Math.max(tipShift,0);
   const top=bottom+dx;
   const at=z=>bottom+dx*(z-bedZ)/height;
   const offset=left ? lengthMm+8 : 240;
@@ -236,6 +245,10 @@ function render(){
   const bufferMm=Number(el('bufferSlider').value);
   el('bufferValue').textContent=bufferMm.toFixed(1)+' mm';
   const height=profileHeight();
+  document.querySelectorAll('[data-beam="2"],[data-beam="4"]').forEach(button=>{
+    button.disabled=Boolean(fullHeight.value) && fullHeight.validity.valid && tipHeight()<57;
+    button.title=button.disabled ? 'B2 is above this profile' : '';
+  });
   const topY=bedY-height;
   const drop=raisedHeight-height;
   el('stroke').textContent='Clamp travel to contact ≈ '+drop+' mm of '+strokeMm+' mm · '+(strokeMm-drop)+' mm remaining';
@@ -245,7 +258,12 @@ function render(){
     el(id).setAttribute('y',topY);
   }
   const topLength=b.top-a.top;
-  const valid=topLength>0 && b.bottom>a.bottom;
+  const valid=topLength>0 && b.bottom>a.bottom && b.at(tipHeight())>a.at(tipHeight());
+  const high=fullHeight.value ? tipHeight() : Math.max(height,57);
+  const lip=el('profileLip');
+  lip.setAttribute('fill',fullHeight.value ? '#d7e4f6' : 'none');
+  lip.setAttribute('points',high<=height ? '' :
+    a.top+','+topY+' '+a.at(high)+','+(bedY-high)+' '+b.at(high)+','+(bedY-high)+' '+b.top+','+topY);
   el('lengthWarning').textContent=!valid ? 'These cuts intersect. Increase length or reduce the angles.' :
     material.value==='frame' && lengthMm<400 ? 'Below the 400 mm frame minimum.' : '';
   el('stock').setAttribute('visibility',valid?'visible':'hidden');
@@ -287,7 +305,7 @@ function render(){
     lane.classList.toggle('active',covered);
   });
   el('contact').textContent=active.length ? 'Over usable stock: '+active.join(', ') : 'No clamp over usable stock';
-  el('span').textContent=valid ? 'Top face '+Number(topLength.toFixed(1))+' mm.' : 'No valid top face.';
+  el('span').textContent=valid ? 'Clamp track '+Number(topLength.toFixed(1))+' mm.' : 'No valid clamp track.';
   const gaps=[];
   for(let i=1;i<clamps.length;i++){
     const gap=clamps[i]-clamps[i-1]-usable;
@@ -344,7 +362,11 @@ for(const key of ends){
 }
 el('reset').onclick=()=>ends.forEach(key=>setCut(key,0,0));
 el('flip').onclick=()=>ends.forEach(key=>setCut(key,-Number(el(key+'Base').value),-Number(el(key+'Trim').value)));
-material.onchange=render;
+material.onchange=()=>{
+  fullHeight.min=profileHeight();
+  fullHeight.value=savedHeights[material.value] || '';
+  render();
+};
 el('bufferSlider').oninput=render;
 el('limitBuffer').onclick=()=>{
   el('bufferSlider').value=el('limitBuffer').value;

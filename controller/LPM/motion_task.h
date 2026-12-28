@@ -35,6 +35,13 @@ public:
         return true;
     }
 
+    // Preserve the original deadline and supervision across an in-flight
+    // extension. The caller installs the lower pending speed first.
+    bool extendAbsolute(int32_t targetCounts) {
+        return result_ == MoveResult::Running && !axis_.StatusReg().bit.AlertsPresent &&
+               axis_.Move(targetCounts, Axis::MOVE_TARGET_ABSOLUTE);
+    }
+
     MoveResult tick(uint32_t nowMs) {
         if (result_ != MoveResult::Running) return result_;
         if (axis_.StatusReg().bit.AlertsPresent) {

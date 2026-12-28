@@ -10,7 +10,7 @@ struct FakeHardware {
     bool validateDrill(const DrillRequest &) { return valid; }
     bool drillPermitted() { return permitted; }
     bool drillFault() { return fault; }
-    int32_t clearanceUm() { return -5000; }
+    bool parkZ(uint32_t now) { return startDrillMove(DrillAxis::Z, -5000, 0, now); }
     bool startDrillMove(DrillAxis axis, int32_t pos, uint32_t feed, uint32_t) {
         if (!startOk) return false;
         axes[moves] = axis; positions[moves] = pos; feeds[moves++] = feed;
@@ -34,11 +34,11 @@ int main() {
     for (unsigned i = 0; i < 30 && task.result() == DrillResult::Running; ++i)
         task.tick(i);
     CHECK(task.result() == DrillResult::Complete);
-    CHECK(hardware.moves == 7 && hardware.spindleStarts == 1 && hardware.spindleStops == 1);
+    CHECK(hardware.moves == 6 && hardware.spindleStarts == 1 && hardware.spindleStops == 1);
     CHECK(hardware.axes[0] == DrillAxis::Z && hardware.positions[0] == -5000);
     CHECK(hardware.axes[1] == DrillAxis::Y && hardware.positions[1] == 20000);
     CHECK(hardware.axes[2] == DrillAxis::X && hardware.positions[2] == 10000);
-    CHECK(hardware.positions[4] == 5000 && hardware.feeds[4] == 400);
+    CHECK(hardware.positions[4] == 5000 && hardware.feeds[4] == 400 && hardware.positions[5] == 3000);
     CHECK(task.start(request, 100));
     hardware.fault = true;
     CHECK(task.tick(101) == DrillResult::Fault);

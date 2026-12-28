@@ -43,8 +43,14 @@ extern Input ConnectorA9, ConnectorA10, ConnectorA11, ConnectorA12;
 struct MotorDriver {
     enum { MOVE_TARGET_ABSOLUTE, HLFB_ASSERTED, HLFB_HAS_MEASUREMENT,
            HLFB_MODE_HAS_BIPOLAR_PWM, HLFB_CARRIER_482_HZ };
-    enum { HLFB_DEASSERTED = 10 };
-    struct Status { struct { bool AlertsPresent = false; } bit; } status;
+    enum { HLFB_DEASSERTED = 10, MOTOR_DISABLED, MOTOR_ENABLING, MOTOR_READY };
+    struct Status {
+        struct {
+            bool AlertsPresent = false, Enabled = false, StepsActive = false, MotorInFault = false, InEStopSensor = false;
+            int ReadyState = MOTOR_DISABLED;
+        } bit;
+    } status;
+    bool staleHlfb = false;
     union AlertRegMotor {
         uint32_t reg;
         struct {
@@ -67,7 +73,7 @@ struct MotorDriver {
     bool MoveVelocity(int32_t v) { if (!enabled) return false; velocity = v; done = false; return true; }
     void MoveStopAbrupt() { velocity = 0; done = true; }
     bool StepsComplete() { return done; }
-    int HlfbState() { return hlfb; }
+    int HlfbState() { return enabled || staleHlfb ? hlfb : HLFB_DEASSERTED; }
     float HlfbPercent() { return torque; }
     void HlfbMode(int) {}
     bool HlfbCarrier(int) { return true; }
@@ -78,7 +84,11 @@ struct MotorDriver {
     void AccelMax(uint32_t value) { accelLimit = value; }
     void EStopDecelMax(uint32_t value) { decelLimit = value; }
     void PolarityInvertSDDirection(bool) {}
-    void EnableRequest(bool v) { enabled = v; }
+    void EnableRequest(bool v) {
+        enabled = status.bit.Enabled = v;
+        status.bit.ReadyState = v ? MOTOR_READY : MOTOR_DISABLED;
+    }
+    int32_t VelocityRefCommanded() { return velocity; }
     int32_t PositionRefCommanded() { return pos; }
     void PositionRefSet(int32_t v) { pos = v; }
 };

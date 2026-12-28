@@ -5,7 +5,7 @@
 
 enum class SupervisorFault : uint8_t {
     None, EStop, Motor, Torque, SpindleSpeed, SpindleFeedback, SpindleSpinup,
-    Pressure, Operation, Configuration, SpindleDrive, CcioLink, Clamp, LinealTooShort
+    Pressure, Operation, Configuration, SpindleDrive, CcioLink, Clamp, LinealTooShort, LinkLost, Interrupted, Timeout, BeamOrder, LaserCheckFailed
 };
 
 // The adapter must make stopAll() idempotent, cancel all active state machines,

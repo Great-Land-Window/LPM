@@ -404,6 +404,47 @@ machine_api test passed with fake ClearCore drivers. check_v1.py validated
 - [ ] Verify unsupported entry, seating, slip and reversal on hardware.
 - [x] Simulator defers the infeed wheel until accepted measurement at rest.
 
+### Spindle 2 near-zero display
+
+- [x] ClearCore status and USB estimates display valid S2 readings below
+  100 RPM as zero. Preserve raw feedback internally. Commissioning build,
+  host tests, 379 snapshots and 453 replies passed. No upload.
+- [x] Simulator mirrors the S2 display rule and retains the commanded RPM.
+
+### Pressure commissioning
+
+ClearCore host tests and normal and diagnostic builds passed. HMI and simulator
+should allow recovery headroom per [API](ethernet-api.md) and distinguish
+filtered pressurePsi from raw pressureMv. Gauge replacement, curve verification
+and physical trip and recovery tests remain open.
+
+### Startup optics timing
+
+- [x] ClearCore runs the three-channel check on each accepted startup.
+  Allow about 0.8 s plus polling overhead. No API changes. Host tests,
+  API trace validation and the ClearCore build passed.
+- [ ] Verify the shorter intervals on hardware. A 500 ms OPTICS pulse
+  confirms receiver response only at the commissioning timing.
+
+### Ethernet mast commissioning handoff
+
+- [x] ClearCore uploaded with LPM_ETHERNET_COMMISSIONING. See
+  [API permissions and diagnostic fields](ethernet-api.md#ethernet-mast-commissioning).
+  The host commissioning test and six diagnostic frames passed. Normal host
+  tests and 379 status snapshots plus 454 replies passed. Flash verified
+  544 pages. USB reported three CCIO boards, link OK, Ethernet up, IO3 low,
+  red requested, optics pending. Physical HMI TCP and outputs remain unverified.
+- [ ] Qt chat: add a separate indicator permission to the Manual → Lights &
+  beep controls and Station::command dispatch. Use features.mastCommissioning
+  from configStatus or configCommit even with commissioned=false and no
+  physical revision. Keep controls() and all motion gates unchanged. Display
+  diagnostics v1, clear permissions on stale/disconnected sessions, and test
+  fault and reconnect handling. This image does not advertise pneumaticTest.
+- [ ] Verify the dedicated switch, HMI connection, optics response and actual
+  lamp and buzzer outputs. Motion needs verified limits, offsets, enabled
+  feedback and physical clearance. Valve testing needs a separate verified
+  output map and isolated load setup.
+
 ### Manual pneumatics handoff
 
 - [x] Qt Manual → Pneumatics, simulator and optional v1 pneumaticTest support.
@@ -414,6 +455,14 @@ machine_api test passed with fake ClearCore drivers. check_v1.py validated
 - [ ] Verify B0–B7, I/O-1 and output release on the bench, including loss
   of Ethernet, CCIO link failure and hardwired E-stop. Record results in the
   pin checklist. No physical test or upload performed.
+
+- [x] ClearCore returns null channels during lockout and drops the previous
+  test session even if the TCP wrapper already lost the socket state. Host
+  verification covered all nine channels, invalid fields, transfer exclusion,
+  lease expiry across uptime wrap, reconnect, blocked beam, E-stop and CCIO
+  failure. ClearCore 1.7.1 compile and 49 simulator tests passed. See the
+  [motion-disabled build](../controller/README.md#ethernet-pneumatic-commissioning).
+  The installed mast-only firmware has not been replaced by this work.
 
 ### API and simulator four-phase handoff
 

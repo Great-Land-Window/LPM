@@ -124,7 +124,7 @@ public:
             const int mv=feedback();
             uint32_t rpm;
             if (spindle2FeedbackMvToRpm(mv,rpm))
-                snprintf(two,sizeof two,"%d mV estimated_rpm=%lu",mv,static_cast<unsigned long>(rpm));
+                snprintf(two,sizeof two,"%d mV estimated_rpm=%lu",mv,static_cast<unsigned long>(spindle2DisplayRpm(rpm)));
             else snprintf(two,sizeof two,"%d mV out of range",mv);
             return snprintf(out,size,"S1 %s\r\nS2 %s\r\nS3 %s\r\n",one,two,three);
         }

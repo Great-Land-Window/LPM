@@ -44,3 +44,6 @@ inline bool spindle2FeedbackMvToRpm(int32_t millivolts, uint32_t &rpm) {
     rpm = static_cast<uint32_t>((static_cast<uint64_t>(millivolts) * 24000u + 5000u) / 10000u);
     return true;
 }
+
+// Presentation only. Keep raw feedback for supervision and coast checks.
+inline uint32_t spindle2DisplayRpm(uint32_t rpm) { return rpm < 100 ? 0 : rpm; }
