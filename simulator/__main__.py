@@ -35,6 +35,11 @@ def handle_input(server, line):
         m.stock_available = parts[1] == "ready"
     elif parts in (["beam", "blocked"], ["beam", "clear"]):
         m.beam_blocked = parts[1] == "blocked"
+    elif len(parts) == 2 and parts[0] == "slip":
+        slip = float(parts[1])
+        if not math.isfinite(slip) or abs(slip) > 100:
+            raise ValueError("Expected -100 to 100 mm")
+        m.slip_mm = slip
     elif len(parts) == 2 and parts[0] == "stock":
         m.stock_mm = length_mm(parts[1])
         print(f"Next stick: {m.stock_mm} mm")
@@ -48,7 +53,7 @@ def handle_input(server, line):
     elif parts == ["fault"]:
         m.trip("SIMULATED_FAULT")
     else:
-        print("Commands: mv 4500 | ccio down/up | alarms 01? | io 1010 01? | io auto | feed empty/ready | beam blocked/clear | stock MM | estop on | estop off | pressure PSI | fault | quit")
+        print("Commands: mv 4500 | ccio down/up | alarms 01? | io 1010 01? | io auto | feed empty/ready | beam blocked/clear | stock MM | slip MM | estop on | estop off | pressure PSI | fault | quit")
 
 
 def length_mm(text):

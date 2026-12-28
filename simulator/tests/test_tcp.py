@@ -105,6 +105,30 @@ class TcpTests(unittest.IsolatedAsyncioTestCase):
         self.writer.write(encode(dict(v=1, id=1, cmd="indicator", beepMs=25)))
         self.assertEqual((await self.response())["result"], "complete")
 
+    async def test_reconnect_after_trailing_mismatch(self):
+        self.server.machine.slip_mm = 2
+        for rid, (cmd, params) in enumerate([
+                ("configure", {"revision": 1}), ("startup", {}),
+                ("loadAndMeasure", dict(LOAD, expectedLengthMm=2000)),
+                ("drill", dict(HOLE, xMm=1500))], 1):
+            self.writer.write(encode(dict(v=1, id=rid, cmd=cmd, **params)))
+            result = await self.response()
+            if cmd != "configure":
+                self.assertEqual(result["result"], "accepted")
+                result = await self.response()
+            self.assertEqual(result["id"], rid)
+            if cmd == "drill":
+                self.assertEqual(result["reason"], "TRAILING_MISMATCH")
+            else:
+                self.assertEqual(result["result"], "complete")
+        await self.drop()
+        self.reader, self.writer = await self.connect()
+        status = await self.receive()
+        self.assertTrue(status["ejectRequired"])
+        self.assertEqual(status["trailingErrorMm"], 2)
+        self.writer.write(encode(dict(v=1, id=1, cmd="resume")))
+        self.assertEqual((await self.response())["reason"], "EJECT_REQUIRED")
+
     async def test_reconnect_during_drill(self):
         for rid, (cmd, params) in enumerate([
                 ("configure", {"revision": 1}), ("startup", {}),

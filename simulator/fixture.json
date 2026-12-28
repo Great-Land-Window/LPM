@@ -1,6 +1,6 @@
 {
   "axes": {
-    "x": {"minMm": -1000, "maxMm": 10000, "speedMmPerSec": 1000},
+    "x": {"minMm": -1000000, "maxMm": 1000000, "speedMmPerSec": 1000},
     "y": {"minMm": -150, "maxMm": 250, "speedMmPerSec": 150},
     "z": {"minMm": -50, "maxMm": 150, "speedMmPerSec": 100}
   },
@@ -13,8 +13,25 @@
   "pressurePsi": 92,
   "minPressurePsi": 30,
   "maxRpm": [12000, 24000, 24000],
-  "minimumMm": {"frame": 400, "sash": 330},
-  "allowedCutsDeg": [-45, 0, 45],
+  "minimumMm": {"frame": 400, "sash": 450, "doorSash": 500, "mullion": 350},
+  "profileHeights": {
+    "frame": {"heightMm": 61, "overallHeightMm": 68.5},
+    "sash": {"heightMm": 52, "overallHeightMm": 79},
+    "doorSash": {"heightMm": 69, "overallHeightMm": 94.4},
+    "mullion": {"heightMm": 52, "overallHeightMm": 77.7}
+  },
+  "linealDirection": 1, "uncertaintyMm": 3, "maxTickMs": 10,
+  "beam1Xmm": -200, "beam1Zmm": 43,
+  "beam2Xmm": 0, "beam2Zmm": 57,
+  "beam3Xmm": 0, "beam3Zmm": 32,
+  "wheels": [
+    {"xMm": -160, "raiseTimeMs": 20, "lowerTimeMs": 20, "safetyMarginMm": 2},
+    {"xMm": -80, "raiseTimeMs": 20, "lowerTimeMs": 20, "safetyMarginMm": 2},
+    {"xMm": 80, "raiseTimeMs": 20, "lowerTimeMs": 20, "safetyMarginMm": 2},
+    {"xMm": 160, "raiseTimeMs": 20, "lowerTimeMs": 20, "safetyMarginMm": 2}
+  ],
+  "scale": 1000, "acceleration": 5000,
+  "ejectSpeed": 1000, "releaseSpeed": 500, "releaseMargin": 30,
   "maxLengthMm": 8000,
   "stockLengthMm": 2000,
   "loadingMmPerSec": 30,

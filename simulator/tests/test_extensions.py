@@ -105,7 +105,7 @@ class Extensions(unittest.TestCase):
         self.check("move", "OUT_OF_RANGE", **dict(move, deltaMm=2))
         self.check("move", "accepted", **move)
         self.advance(1)
-        self.assertEqual(self.check("getPosition")["lineal"]["leadingXmm"], 1999.5)
+        self.assertEqual(self.check("getPosition")["lineal"]["leadingXmm"], 1802.5)
         self.check("drill", "JOB_CHANGED", **base.HOLE)
         self.check("findEnd", "JOB_CHANGED", end="leading")
         self.check("move", "accepted", **move)

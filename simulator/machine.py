@@ -8,6 +8,7 @@ from pathlib import Path
 from lpm_api import (AXES, VERSION, Rejected, number, rejection, reply,
                      require, validate)
 
+from .stock import coverage, crossings, feed_limit, release_x
 from .config import Transfer, layout_key
 
 JOG_LEASE = 0.5
@@ -49,6 +50,8 @@ class Machine:
         self.approve_config = True  # local simulator switch only
         self.commissioned = False
         self.stock_available = True
+        self.slip_mm = 0
+        self.recovery_end = None
         self.beam_blocked = False
         self.test_outputs = [False]*9
         self.preview_io = None
@@ -62,6 +65,7 @@ class Machine:
         self.fault = None
         self.estop = False
         self.pressure = self.cfg["pressurePsi"]
+        self.pressure_since = now - 1
         self.lamps = dict(red=False, yellow=False, green=False)
         self.pulses = {}
         self.tool = self.direction = self.spindle_deadline = None
@@ -76,7 +80,10 @@ class Machine:
     def _clear_stock(self):
         self.length = self.load_id = self.job_length = None
         self.rejected = self.cancelled = self.calibrating = self.lost_job = False
-        self.square = False
+        self.square = self.trailing_checked = False
+        self.trailing_error = None
+        self.clamps = [False]*4
+        self.settle = [0.0]*4
         self.tracking = False
 
     def _clear_operation(self):
@@ -110,7 +117,7 @@ class Machine:
         lineal = {"leadingXmm": self.pos["x"] if self.tracking else None,
                   "trailingXmm": None, "measuredLengthMm": self.length}
         if self.length is not None:
-            lineal["trailingXmm"] = self.pos["x"] - self.length
+            lineal["trailingXmm"] = self.pos["x"] - self.cfg["linealDirection"]*self.length
         return dict(sampleTimeMs=int((self.now - self.boot) * 1000),
                     commandedMm=self.pos.copy() if self.homed else dict.fromkeys(AXES),
                     lineal=lineal)
@@ -127,11 +134,41 @@ class Machine:
 
     def z_motion(self):
         """Display-only hint for the current drill or park segment."""
-        if not (self.cmd in ("drill", "eject") and self.phase and self.phase.axis == "z"
+        if not (self.cmd in ("drill", "eject", "findEnd") and self.phase and self.phase.axis == "z"
                 and self.phase.seconds > 0 and not self.paused and not self.fault):
             return None
         speed = self.phase.speed if self.phase.target > self.origin else -self.phase.speed
         return dict(velocityMmPerSec=speed, targetZmm=self.phase.target)
+
+    def io(self):
+        if self.preview_io:
+            return self.preview_io
+        return self.io_actual()
+
+    def io_actual(self):
+        beams = [False]*3
+        if self.tracking:
+            d = self.cfg["linealDirection"]
+            x = d*self.pos["x"]
+            beams = [d*a <= x < self.loading_length+d*b
+                     for a, b in zip(self.leading, self.trailing)]
+        beams[1] |= self.beam_blocked
+        return self.clamps.copy(), beams
+
+    def _clamp_update(self, at, velocity=0):
+        if not self.tracking:
+            return
+        d = self.cfg["linealDirection"]
+        x = self.pos["x"]
+        span = self.length if self.length is not None else d*(x-self.trailing[0])
+        down = list(coverage(self.cfg, self.layout, x, span, velocity))
+        if self.length is None or self.rejected:
+            down[0 if d == 1 else 3] = False
+        for i, value in enumerate(down):
+            if self.clamps[i] != value and (not value or at >= self.settle[i]):
+                self.clamps[i] = value
+                key = "lowerTimeMs" if value else "raiseTimeMs"
+                self.settle[i] = at + self.cfg["wheels"][i][key]/1000
 
     def status(self):
         snapshot = self._position()
@@ -145,8 +182,8 @@ class Machine:
                 self.diag_inputs, v=1, estopInput=not self.estop,
                 motorEnabled=[bool(ready)]*3, motorAlert=[None]*3,
                 hlfbAsserted=[True if ready and not self.cmd else None]*3)
-        if self.preview_io:
-            clamps, beams = self.preview_io
+        if self.preview_io or not self.bench:
+            clamps, beams = self.io()
             unknown = self.fault or self.estop
             snapshot["clampCommandedDown"] = [None]*4 if unknown else clamps
             snapshot["beamBlocked"] = [None]*3 if unknown or self.cmd == "startup" else beams
@@ -162,17 +199,21 @@ class Machine:
             snapshot["zMotion"] = vertical
         if self.physical_revision and not self.cfg["minimumPressurePsi"]:
             snapshot["pressurePsi"] = None
-        snapshot.update(cancelPending=self.cancel_pending, ejectRequired=self.cancelled, recovering=False)
+        snapshot.update(cancelPending=self.cancel_pending, ejectRequired=self.cancelled, recovering=self.recovery_end is not None)
+        if self.trailing_error is not None:
+            snapshot["trailingErrorMm"] = self.trailing_error
         state = "paused" if self.paused else self.cmd or "idle"
         if self.fault:
             state = "fault"
-        elif not self.cmd and not self.homed:
+        elif not self.cmd and not self.homed and not self.recovery_end:
             state = "needsStartup" if self.revision else "unconfigured"
         axes = {}
         for axis, value in snapshot["commandedMm"].items():
             moving = not self.paused and self.phase and self.phase.axis == axis
             if self.fault:
                 mode = "fault"
+            elif self.recovery_end:
+                mode = "moving"
             elif not self.homed:
                 mode = "disabled"
             else:
@@ -180,7 +221,7 @@ class Machine:
             torque = None
             if mode == "holding":
                 torque = 0
-            elif mode == "moving":
+            elif mode == "moving" and self.phase:
                 torque = 12 if self.phase.target >= self.origin else -12
             axes[axis] = dict(positionMm=value, torquePct=torque, state=mode)
         return dict(v=VERSION, type="status", source="simulator", state=state,
@@ -189,7 +230,7 @@ class Machine:
                     estop=self.estop, fault=self.fault, recoveryRequired=bool(self.fault),
                     pressurePsi=snapshot.pop("pressurePsi", self.pressure), loadId=self.load_id,
                     lengthRejected=self.rejected, pausePending=self.pause_pending,
-                    spindleRpm=[self.rpm if self.tool == i else None for i in (1, 2, 3)],
+                    spindleRpm=[(0 if i == 2 and self.rpm < 100 else self.rpm) if self.tool == i else None for i in (1, 2, 3)],
                     activeTool=self.tool, direction=self.direction, axes=axes,
                     indicator=self._indicators(), **snapshot)
 
@@ -225,6 +266,7 @@ class Machine:
         self.test_outputs = [False]*9
         self.transfer = None
         self.pulses.pop("red", None)
+        self.recovery_end = None
         self.fault = self.fault or reason
         self._send(self.rid, "failed", reason=self.fault)
         self._send(self.pause_id, "failed", reason=self.fault)
@@ -235,11 +277,17 @@ class Machine:
         self.paused = False
         self.out.append(self.status())
 
+    def _pressure_ready(self):
+        return self.pressure >= self.cfg["minPressurePsi"] + 1 and self.now-self.pressure_since >= .1
+
     def set_inputs(self, *, estop=None, pressure=None):
         if estop is not None:
             self.estop = estop
         if pressure is not None:
-            self.pressure = number(pressure, 0, 300)
+            psi = number(pressure, 0, 300)
+            if min(psi, self.pressure) < self.cfg["minPressurePsi"] + 1:
+                self.pressure_since = self.now
+            self.pressure = psi
         if self.estop:
             self.trip("ESTOP")
         elif self.pressure <= self.cfg["minPressurePsi"]:
@@ -273,6 +321,8 @@ class Machine:
         number(target, bounds["minMm"], bounds["maxMm"])
         maximum = bounds["speedMmPerSec"]
         speed = maximum if speed is None else number(speed, 0.001, maximum)
+        if axis == "x" and self.length is not None:
+            speed = min(speed, feed_limit(self.cfg, self.layout, self.length))
         return Phase(name, 0, axis, target, speed=speed)
 
     def _begin(self, cmd, rid, phases):
@@ -293,6 +343,11 @@ class Machine:
 
     def tick(self, now):
         self.now = now
+        if self.recovery_end and now >= self.recovery_end:
+            self.homed = True
+            self.paused = False
+            self.recovery_end = None
+            self.out.append(self.status())
         if any(self.test_outputs):
             clear = self.beam_blocked or self.estop or self.fault or self.pressure <= self.cfg["minPressurePsi"]
             if clear or now >= self.test_deadline:
@@ -302,6 +357,8 @@ class Machine:
             self.transfer = None
         if self.paused:
             return
+        if self.tracking and not self.phase:
+            self._clamp_update(now)
         if self.jog:
             axis, velocity, expires = self.jog
             if self.tool:
@@ -331,6 +388,17 @@ class Machine:
                     return
                 if now < self.started + phase.seconds:
                     return
+                # Bind the actual stick only on arrival, even after empty retries.
+                self.loading_length = self.stock_mm
+                if not 0 < self.loading_length <= self.maximum:
+                    self.trip("STOCK_LIMIT")
+                    return
+                d = self.cfg["linealDirection"]
+                stop = self.trailing[0] + d*(self.loading_length + self.cfg["uncertaintyMm"])
+                if abs(stop) > 1e6:
+                    self.trip("STOCK_LIMIT")
+                    return
+                self.queue.append(self._travel("measure", "x", stop, feed_limit(self.cfg, self.layout)))
                 if self.waiting_empty:
                     self.started = now - phase.seconds
                     self.waiting_empty = False
@@ -343,9 +411,27 @@ class Machine:
                 if phase.axis:
                     fraction = (now - self.started) / phase.seconds
                     self.pos[phase.axis] = self.origin + (phase.target - self.origin) * fraction
+                    if phase.axis == "x":
+                        self._clamp_update(now, phase.speed if phase.target > self.origin else -phase.speed)
+                        if self.cmd == "eject" and self.beam_blocked and self._past_checkpoint():
+                            self.trip("BEAM_ORDER")
                 return
             if phase.axis:
                 self.pos[phase.axis] = phase.target
+                self._clamp_update(end)
+            if phase.name == "seat":
+                self._clamp_update(end)
+                mask = self.layout.get("requiredDrillMask", 0)
+                if any(mask & (1 << i) and (not down or self.settle[i] > end)
+                       for i, down in enumerate(self.clamps)):
+                    self.trip("CLAMP")
+                    return
+            if phase.name == "reference":
+                if not self._reference_done():
+                    return
+            if self.cmd == "eject" and self.beam_blocked and self._past_checkpoint():
+                self.trip("BEAM_ORDER")
+                return
             if phase.name == "entry":
                 self.tracking = True
             if self.queue:
@@ -366,9 +452,22 @@ class Machine:
                 self.trip("STOCK_LIMIT")
                 return
             self.length = self.loading_length
+            if self.job_length is not None:
+                self.rejected = self._outside_tolerance(self.job_length)
+            if not self.rejected:
+                self._clamp_update(end)
+            if self.square:
+                d = self.cfg["linealDirection"]
+                fields["referenceTravelMm"] = dict(beam1Span=self.length,
+                    beam1To2=round(d*(self.leading[1]-self.leading[0]), 3),
+                    beam1To3=round(d*(self.leading[2]-self.leading[0]), 3))
             self.load_id = self.next_load
             self.next_load += 1
         elif self.cmd == "eject":
+            if self.cfg["releaseMargin"] is not None and (
+                    any(self.io_actual()[1]) or any(self.clamps) or max(self.settle) > end):
+                self.trip("BEAM_ORDER" if any(self.io_actual()[1]) else "CLAMP")
+                return
             self._clear_stock()
             self.paused = False
         if self.cancel_pending:
@@ -379,7 +478,7 @@ class Machine:
         elif self.cmd == "drill":
             self._idle_timer(end)
         if self.cmd in ("loadAndMeasure", "findEnd"):
-            fields = dict(loadId=self.load_id, measuredLengthMm=self.length)
+            fields.update(loadId=self.load_id, measuredLengthMm=self.length)
         self._send(self.rid, **fields)
         self._send(self.pause_id)
         self._send(self.cancel_id)
@@ -398,7 +497,9 @@ class Machine:
         if cmd == "configStatus":
             self._send(rid, revision=self.revision, physicalRevision=self.physical_revision,
                        commissioned=self.commissioned,
-                       features=dict(continuousX=True, spindleTestJog=True, mastPulse=True, pneumaticTest=True, touchOff=True))
+                       profileHeights=self.cfg["profileHeights"],
+                       features=dict(expectedLoadLength=True, profileHeights=True,
+                                     trackedEject=True, leadingTipX=True, continuousX=True, spindleTestJog=True, mastPulse=True, pneumaticTest=True, touchOff=True))
             return
         revision = p["revision"]
         if cmd != "configAbort":
@@ -438,13 +539,14 @@ class Machine:
         if cmd == "getPosition":
             self._send(rid, **self._position())
             return
+        require(not self.recovery_end or cmd == "configStatus", "BUSY")
         if cmd == "pneumaticTest":
             output = p["output"]
             if p["on"]:
                 require(not self.estop and not self.fault, "NOT_READY")
                 require(not (self.cmd or self.paused or self.tool or self.transfer), "BUSY")
                 require(not (self.tracking or self.load_id or self.beam_blocked), "LOADED")
-                require(self.pressure > self.cfg["minPressurePsi"], "LOW_PRESSURE")
+                require(self._pressure_ready(), "LOW_PRESSURE")
                 self.test_deadline = self.now + 3
             if output:
                 self.test_outputs[output-1] = p["on"]
@@ -469,8 +571,11 @@ class Machine:
             return
         if cmd == "acknowledge":
             require(self.fault, "NO_FAULT")
-            require(not self.estop and self.pressure > self.cfg["minPressurePsi"],
-                    "CAUSE_ACTIVE")
+            require(not self.estop and self._pressure_ready(), "CAUSE_ACTIVE")
+            if self.homed:
+                self.homed = False
+                self.paused = True
+                self.recovery_end = self.now + .5
             self.fault = None
             self._send(rid)
             return
@@ -551,7 +656,7 @@ class Machine:
         require(self.revision and (self.commissioned or (not self.physical_revision and self.approve_config)), "NOT_CONFIGURED")
         if cmd == "startup":
             require(not self.beam_blocked, "LOADED")
-            require(self.pressure > self.cfg["minPressurePsi"], "LOW_PRESSURE")
+            require(self._pressure_ready(), "LOW_PRESSURE")
             require(not self.tracking and not self.tool, "BUSY")
             self.homed = False
             self._begin(cmd, rid, [Phase("homing", .4)])
@@ -565,12 +670,7 @@ class Machine:
             return
         if cmd == "eject":
             self._check_load(p)
-            phases = [self._travel("park", "z", self.cfg["clearanceMm"]),
-                      self._travel("eject", "x", self.length + self.cfg["exitMarginMm"],
-                                   self.cfg.get("ejectSpeed"))]
-            self._spindle()
-            self.paused = False
-            self._begin(cmd, rid, phases)
+            self._eject(rid)
             return
         if self.calibrating and cmd in ("drill", "findEnd"):
             raise Rejected("JOB_CHANGED")
@@ -586,8 +686,8 @@ class Machine:
                 self._load(rid, p)
             elif cmd == "findEnd":
                 require(self.tracking, "NO_LOAD")
-                target = 0 if p["end"] == "leading" else self.length
-                self._begin(cmd, rid, [self._travel("reference", "x", target)])
+                self._begin(cmd, rid, [self._travel("park", "z", self.cfg["clearanceMm"]),
+                                       self._reference(p["end"] == "trailing")])
             elif cmd == "move":
                 touch = "loadId" in p
                 if touch:
@@ -627,6 +727,9 @@ class Machine:
         require(abs(speed) >= .001, "OUT_OF_RANGE")
         require(not self.jog or self.jog[:2] == (axis, speed), "BUSY")
         bound = self.cfg["axes"][axis]["maxMm" if speed > 0 else "minMm"]
+        if axis == "x":
+            bound = self.phase.target if self.jog else self.pos[axis]+speed*self.cfg["motionTimeoutMs"]/1000
+            bound = max(-1e6, min(1e6, bound))
         require(self.pos[axis] != bound, "OUT_OF_RANGE")
         self.jog = (axis, speed, self.now + JOG_LEASE)
         self.cmd = "jogStart"
@@ -670,25 +773,80 @@ class Machine:
             minimum = self.cfg["minimumMm"].get(p["profile"])
             require(minimum, "MISSING_MINIMUM")
             maximum = self.cfg["maxLengthMm"]
-            for key in ("leadingAngleDeg", "trailingAngleDeg"):
-                require(p[key] in self.cfg["allowedCutsDeg"], "UNSUPPORTED_CUT")
+            cuts = {"frame": (45, -45), "sash": (-45, 45), "doorSash": (-45, 45)}
+            require(layout_key(p)[1:] in ((0, 0), cuts.get(p["profile"])), "UNSUPPORTED_CUT")
+            layout = dict(p, minLengthMm=minimum, **self.cfg["profileHeights"][p["profile"]])
+        self.job_length = (number(p["expectedLengthMm"], minimum, maximum)
+                           if "expectedLengthMm" in p else None)
+        self.layout = layout
+        self.leading, self.trailing = crossings(self.cfg, layout)
         self.square = p["leadingAngleDeg"] == p["trailingAngleDeg"] == 0
         self.maximum = maximum
-        # Simulate a stock arrival and beam traversal. The target comes only
-        # from the virtual stock, never the job request.
-        self.loading_length = self.stock_mm
         self.minimum = minimum
-        if not 0 < self.loading_length <= maximum:
-            self.trip("STOCK_LIMIT")
-            raise Rejected("STOCK_LIMIT")
         # Virtual entry starts just before the reference, independent of
         # the previous stick's exit coordinate.
-        entry = self._travel("entry", "x", 0, self.cfg["loadingMmPerSec"])
-        phases = [Phase("awaitStock", .25), entry,
-                  self._travel("measure", "x", self.loading_length)]
-        self.pos["x"] = -self.cfg["loadingMmPerSec"] * .25
+        d = self.cfg["linealDirection"]
+        cap = feed_limit(self.cfg, layout)
+        entry = self._travel("entry", "x", self.leading[0], min(cap, self.cfg["loadingMmPerSec"]))
+        phases = [Phase("awaitStock", .25), entry]
+        self.pos["x"] = self.leading[0] - d*entry.speed * .25
         self._begin("loadAndMeasure", rid, phases)
         self._start_wait()
+
+    def _reference(self, trailing):
+        self.seek_tail = trailing
+        x = self.trailing[1] + self.cfg["linealDirection"]*self.length if trailing else self.leading[2]
+        scale = self.cfg["scale"]
+        self.corrected_x = round(x*scale)/scale
+        return self._travel("reference", "x", self.corrected_x + (self.slip_mm if trailing else 0))
+
+    def _reference_done(self):
+        error = self.phase.target-self.corrected_x if self.seek_tail else 0
+        error = round(error, 6)
+        if abs(error) > self.cfg["uncertaintyMm"]:
+            self.trip("CLAMP")
+            return False
+        if abs(error) > self.tolerance:
+            self.trailing_error = error
+            self.cancelled = self.paused = True
+            for rid in (self.rid, self.pause_id, self.cancel_id):
+                self._send(rid, "failed", reason="TRAILING_MISMATCH")
+            self._clear_operation()
+            return False
+        self.trailing_checked = self.seek_tail
+        self.pos["x"] = self.corrected_x
+        self._clamp_update(self.started+self.phase.seconds)
+        return True
+
+    def _past_checkpoint(self):
+        d = self.cfg["linealDirection"]
+        return d*(self.pos["x"]-self.trailing[1]) >= self.length+self.cfg["uncertaintyMm"]
+
+    def _eject(self, rid):
+        cfg = self.cfg
+        d = cfg["linealDirection"]
+        target = d*self.length + cfg["exitMarginMm"]
+        phases = [self._travel("park", "z", cfg["clearanceMm"])]
+        if cfg["releaseMargin"] is None:
+            split = self.trailing[1] + d*self.length
+        elif self.square or self.layout.get("overallHeightMm"):
+            split = release_x(cfg, self.layout, self.length)
+        else:
+            split = self.pos["x"]
+        if d*(split-self.pos["x"]) > 0 and d*(target-split) > 0:
+            phases.append(self._travel("eject", "x", split, cfg["ejectSpeed"]))
+        if cfg["releaseMargin"] is None:
+            phases.append(Phase("eject", cfg["maxTickMs"]/1000))
+        phases.append(self._travel("eject", "x", target, cfg["releaseSpeed"]))
+        phases.append(Phase("eject", max(w["raiseTimeMs"] for w in cfg["wheels"])/1000))
+        self._spindle()
+        self.paused = False
+        self._begin("eject", rid, phases)
+        self.timeout = min(self.timeout, self.now+cfg.get("ejectTimeoutMs", cfg["motionTimeoutMs"])/1000)
+
+    def _outside_tolerance(self, expected):
+        # Decimal comparison keeps the two tolerance boundaries inclusive.
+        return abs(Decimal(str(self.length)) - Decimal(str(expected))) > Decimal(str(self.tolerance))
 
     def _check_load(self, p):
         require(self.load_id is not None, "NO_LOAD")
@@ -712,22 +870,24 @@ class Machine:
         require(start != stop, "OUT_OF_RANGE")
         phases = [self._travel("clear", "z", self.cfg["clearanceMm"]),
                   self._travel("positionY", "y", p["yMm"] + offsets.get("offsetYmm", 0)),
-                  self._travel("positionX", "x", x + offsets.get("offsetXmm", 0))]
-        if (self.tool, self.rpm) != (tool, rpm):
+                  self._travel("positionX", "x", self.cfg["linealDirection"]*x + offsets.get("offsetXmm", 0))]
+        reference = x > self.length/2 and not self.trailing_checked
+        if reference:
+            phases.insert(1, self._reference(True))
+        phases.append(Phase("seat", max(w["lowerTimeMs"] for w in self.cfg["wheels"])/1000))
+        if reference or (self.tool, self.rpm) != (tool, rpm):
             phases.append(Phase("spinUp", self.cfg["spinUpMs"] / 1000,
                                 spindle=(tool, rpm, "cw")))
         phases.extend([self._travel("approach", "z", start),
                        self._travel("feed", "z", stop, feed),
                        self._travel("retract", "z", start)])
-        # Decimal comparison avoids rejecting values exactly on a tolerance edge.
-        difference = abs(Decimal(str(self.length)) - Decimal(str(expected)))
-        if difference > Decimal(str(self.tolerance)):
+        if self._outside_tolerance(expected):
             self._spindle()
             self.rejected = True
             raise Rejected("LENGTH_MISMATCH")
         require(x <= self.length, "OUT_OF_RANGE")
         self.job_length = expected
         self.spindle_deadline = None
-        if self.tool != tool:
+        if reference or self.tool != tool:
             self._spindle()
         self._begin("drill", rid, phases)

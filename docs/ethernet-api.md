@@ -289,7 +289,7 @@ Cancel during active loading, end finding, ejection or a loaded touch-off
 increment closes outstanding requests and latches INTERRUPTED, discarding
 tracking. ClearCore also interrupts startup. Local faults take priority.
 
-### Servo recovery on ClearCore
+### Servo recovery on ClearCore and the simulator
 
 An `acknowledge` completion means the controller accepted recovery. It may
 re-enable servos and cause motion. During return to position, status has
@@ -815,12 +815,28 @@ Axis is `x`, `y` or `z` (uppercase accepted). Tools are numbered from 1.
 Drill X is part X from the furthest leading tip. Y and Z are machine coordinates
 with calibrated tool offsets applied by the controller. Machine X increases
 rightward from spindle 2. Manual X is the commanded axis reference, which
-can be reset by end finding. Simulator axes use zero tool offsets, rightward
-feed and a common X origin. See [fixture](../simulator/fixture.json) for
-provisional limits. The older simulator fixture still uses a 330 mm sash minimum
-and requires a separate doorSash minimum. Use the controller floors above
-for production. The machine draft sets the square mullion minimum to 350 mm. Door sash uses the same −45° leading and +45° trailing cuts as sash.
-The simulator models matched cuts as fixture data. It never verifies real cuts.
+can be reset by end finding. The default [simulator fixture](../simulator/fixture.json)
+uses zero tool offsets and rightward feed. Inclusive minima are 400 mm
+for frame, 450 mm for sash, 500 mm for doorSash and 350 mm for mullion.
+It accepts +45/−45 leading/trailing cuts for frame, −45/+45 for sash
+and doorSash, and square pairs for all four profiles. Schema 2 selects an
+exact transferred layout and uses its signed direction, minimum and offsets.
+Synthetic acceptance cannot resolve the door-sash clearance question.
+
+### Simulator production behavior
+
+The simulator binds the optional target at acceptance and samples the stick
+on arrival. Measurement stops one uncertainty allowance past trailing B1.
+A square pass reports the three reference distances. A later findEnd
+sets X at the selected fine edge. Automatic trailing checks use the same
+limits and error handling as explicit end finding.
+
+The simulator uses constant-speed segments and a timed seating phase.
+Legacy eject records retain a separate B2 stop. Tracked records select
+a fast segment only when room remains before release. Acknowledging a
+fault after homing starts a synthetic 500 ms recovery interval with
+motion blocked. Wait for a fresh homed snapshot. See
+[production scenarios](../simulator/README.md#production-scenarios).
 
 ## Mast pulse patterns
 
@@ -909,8 +925,8 @@ lost connection or missing update.
 ### Clamp and beam feedback (v1 extension)
 
 The ClearCore machine endpoint sends these read-only status fields. They
-are optional for older builds and the simulator. The simulator omits both
-by default for Qt geometry fallback. Local display overrides can exercise
+are optional for older builds. The simulator reports synthetic commands
+and beam interception by default outside read-only bench mode. Local display overrides can exercise
 reported booleans and unknown values without changing machine inputs. This example shows only the additional fields.
 
 ```json
@@ -963,11 +979,12 @@ separately because an idle machine can still have a running spindle.
 | state, phase, activeId | Operation name or unconfigured, needsStartup, idle, paused, fault. Phase and active request ID are null when no operation is retained. |
 | configuredRevision, homed | Applied revision or null, axis reference readiness |
 | estop, fault, recoveryRequired | Live E-stop input, first latched fault or null, acknowledgement required |
+| trailingErrorMm | Optional signed tracking discrepancy in mm. Retained across reconnect while ejection is required after a trailing mismatch. |
 | recovering | Optional boolean. ClearCore is waiting for all axis servos to settle. Disable motion controls. |
 | cancelPending, ejectRequired | Optional booleans. Finishing the final hole, or loaded job abandoned. See [Cancel](#cancel-and-loaded-stock). |
 | pressurePsi | Manifold pressure or null until calibrated |
 | loadId, lengthRejected, pausePending | Current measured load or null, controller mismatch latch, pending hold after the current action |
-| spindleRpm, activeTool, direction | Array in tool order, active tool number and rotation. Inactive or unavailable feedback is null. |
+| spindleRpm, activeTool, direction | Array in tool order, active tool number and rotation. Inactive or unavailable feedback is null. ClearCore reports valid spindle 2 readings below 100 RPM as zero for display only. This cannot establish standstill. |
 | axes | x/y/z objects with positionMm, torquePct (signed % peak or null), state (disabled, holding, moving, fault) |
 | indicator | red, yellow, green and buzzer output booleans |
 
@@ -991,6 +1008,8 @@ are for readability. The server sends one line.
     "y": {"positionMm": 32.5, "torquePct": 0, "state": "holding"},
     "z": {"positionMm": 5, "torquePct": 0, "state": "holding"}
   },
+  "clampCommandedDown": [true, true, true, true],
+  "beamBlocked": [true, true, true],
   "pneumaticTest": [false, false, false, false, false, false, false, false, false],
   "indicator": {"red": false, "yellow": false, "green": false, "buzzer": false}
 }
@@ -1025,9 +1044,9 @@ E-stop and safety relay remain authoritative. A network message cannot replace t
 | --- | --- |
 | Format or sequence | INVALID_JSON, INVALID_REQUEST, UNSUPPORTED_VERSION, INVALID_ID, UNKNOWN_COMMAND, INVALID_FIELDS, OUT_OF_RANGE, STALE_REVISION |
 | State | BUSY, NOT_CONFIGURED, NOT_HOMED, NOT_ACTIVE, PAUSED, NOT_PAUSED, LOADED, SPINDLE_ACTIVE |
-| Job and stock | NO_LOAD, WRONG_LOAD, MISSING_MINIMUM, UNSUPPORTED_CUT, STOCK_LIMIT, JOB_CHANGED, LENGTH_MISMATCH, EJECT_REQUIRED |
+| Job and stock | NO_LOAD, WRONG_LOAD, MISSING_MINIMUM, UNSUPPORTED_CUT, STOCK_LIMIT, JOB_CHANGED, LENGTH_MISMATCH, TRAILING_MISMATCH, EJECT_REQUIRED |
 | Recovery | FAULT, NO_FAULT, CAUSE_ACTIVE |
-| Latched causes | ESTOP, LOW_PRESSURE, SIMULATED_FAULT, STOCK_LIMIT, INTERRUPTED, LINK_LOST, TIMEOUT |
+| Latched causes | ESTOP, LOW_PRESSURE, SIMULATED_FAULT, STOCK_LIMIT, INTERRUPTED, LINK_LOST, TIMEOUT, BEAM_ORDER, CLAMP |
 
 Report the actual reason to the operator. An unsuccessful command never
 implicitly retries. The simulator rejects ordinary move, jog and standalone spindle

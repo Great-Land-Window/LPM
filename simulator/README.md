@@ -96,10 +96,43 @@ They do not model cutter contact or validate a physical path.
   spindleTest=true on each jogStart. Either stop ends the pair.
 - Type `io 10?0 011` to display C1–C4 and B1–B3. Use 1 for down/blocked,
   0 for up/clear and ? for unknown. This affects display only. Use
-  `io auto` to restore the Qt geometry estimate. Faults mask both arrays.
+  `io auto` to restore automatic synthetic feedback. Faults mask both arrays.
 - Cancel during drilling finishes the hole and requires Eject. Cancel at
   rest with stock also requires Eject. An interrupted non-drilling
   stock operation instead loses tracking and requires recovery.
+
+## Production scenarios
+
+Run `python3 -m simulator` and connect the HMI or one TCP client.
+Enter local inputs in the simulator terminal.
+
+- **Empty feed and miscut.** Enter `feed empty` and request a 2000 mm
+  frame with +45/−45 cuts and `expectedLengthMm: 2000`. After the hold,
+  enter `stock 1998` and `feed ready`. Resume the original request.
+  Expect a measured length of 1998 and lengthRejected true. Changing
+  the drill target to 1998 cannot bypass Eject.
+- **Trailing discrepancy.** With a fresh 2000 mm load, enter `slip -2`
+  before the first hole past 1000 mm. Expect the reference phase with
+  spindle off, then TRAILING_MISMATCH, trailingErrorMm of −2 and
+  ejectRequired. Reconnect and verify Resume is rejected. Eject,
+  enter `slip 0` and reload. The signed error applies to each subsequent
+  trailing check until changed. The fixture allows ±1 mm correction.
+  Beyond ±3 mm the clamp fault takes priority.
+- **Measurement and ejection.** Load a square mullion to inspect
+  referenceTravelMm. C2 lowers first. C1 waits for B1 clearance, a
+  stopped feed and accepted measurement. Watch linealMotion for fast
+  and release speeds when travel permits. Enter `beam blocked` before
+  ejection to simulate a stuck B2, then `beam clear` before recovery.
+- **Recovery.** After startup, enter `pressure 20`, then `pressure 92`.
+  Wait at least 100 ms with 1 psi headroom before acknowledgement.
+  The next 500 ms simulate servo recovery with positions unavailable
+  and motion commands returning BUSY. Check homed before reloading.
+
+Schema 2 accepts surveyed events or projects them from overall height,
+beam coordinates and signed cuts. Check profileHeights on configCommit
+or configStatus. Clamp coverage and response times drive synthetic valve
+commands. Acceleration enters distance calculations only. The model
+cannot verify contact, actual braking, ADC sampling or servo feedback.
 
 ## Tests
 

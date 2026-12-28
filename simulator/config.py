@@ -1,6 +1,8 @@
 """Bounded schema 2 staging for synthetic settings. No physical approval."""
 from copy import deepcopy
-from math import floor
+from math import floor, radians, tan
+
+from .stock import crossings, feed_limit
 
 from lpm_api import MAX_ID, number, require
 
@@ -49,6 +51,17 @@ def validate_record(p):
         key = section + "ReferenceMm"
         if key not in p:
             fields.discard(key)
+    if section == "layout" and "overallHeightMm" in p:
+        fields.add("overallHeightMm")
+        events = {k for k in fields if "AtBeam" in k}
+        if not events.intersection(p):
+            fields -= events
+    if section == "wheel" and "halfFootprintMm" not in p:
+        fields.remove("halfFootprintMm")
+    if section == "eject" and "ejectReleaseVelocityMmPerSec" in p:
+        fields.remove("ejectAdvanceVelocityMmPerSec")
+        fields.update(("ejectReleaseVelocityMmPerSec", "ejectReleaseMarginMm"))
+        number(p.get("ejectReleaseMarginMm"), .001, 1e6)
     if section == "axis" and p.get("axis") == "x":
         fields -= {"minPositionMm", "maxPositionMm"} - p.keys()
     require(p.keys() == fields | {"revision", "section", "seq"})
@@ -79,14 +92,15 @@ def validate_record(p):
                 (24000 if p["tool"] == 2 else 12000), "OUT_OF_RANGE")
     if section == "layout":
         require(p["profile"] in ("frame", "sash", "doorSash", "mullion"))
-        minimum = {"frame": 400, "sash": 330}.get(p["profile"], .001)
-        require(minimum <= p["minLengthMm"] <= p["maxLengthMm"] and p["heightMm"] > 0,
+        minimum = {"frame": 400, "sash": 450, "doorSash": 500}.get(p["profile"], .001)
+        require(minimum <= p["minLengthMm"] <= p["maxLengthMm"] and 0 < p["heightMm"] <= p.get("overallHeightMm", 1e6),
                 "OUT_OF_RANGE")
         for end in ("lead", "tail"):
             for wheel in range(1, 5):
                 require(0 <= p[f"{end}{wheel}Mm"] < p["minLengthMm"], "OUT_OF_RANGE")
     if section == "wheel":
-        require(p["halfFootprintMm"] > 0 and p["safetyMarginMm"] >= 0, "OUT_OF_RANGE")
+        require(p.get("halfFootprintMm", 1) > 0 and p["safetyMarginMm"] >= 0 and
+                ("halfFootprintMm" in p or p["safetyMarginMm"] > 0), "OUT_OF_RANGE")
     if section == "clamps":
         require(p["linealDirection"] != 0, "OUT_OF_RANGE")
 
@@ -118,6 +132,10 @@ class Transfer:
         if section == "layout":
             key = layout_key(p)
             require(key not in self.layouts, "DUPLICATE_LAYOUT")
+            for other in self.layouts.values():
+                if other["profile"] == p["profile"]:
+                    require(all(other.get(k) == p.get(k) for k in ("heightMm", "overallHeightMm")),
+                            "INVALID_CONFIG")
             self.layouts[key] = p
         if section == "tool":
             self.plan[i+1:i+1] = [("speedPoint", index)] * p["speedPointCount"]
@@ -137,6 +155,32 @@ class Transfer:
                 all(max(w["raiseTimeMs"], w["lowerTimeMs"]) + clamps["maxTickMs"] <= 60000
                     for w in wheels), "INVALID_CONFIG")
         direction = clamps["linealDirection"]
+        cfg.update(geometry)
+        cfg.update(clamps)
+        cfg.update(wheels=wheels, profileHeights={}, scale=self.records[7]["countsPerMm"],
+                   acceleration=self.records[7]["maxAccelerationMmPerSec2"],
+                   releaseSpeed=eject.get("ejectReleaseVelocityMmPerSec", eject.get("ejectAdvanceVelocityMmPerSec")),
+                   releaseMargin=eject.get("ejectReleaseMarginMm"), ejectTimeoutMs=eject["ejectTimeoutMs"])
+        for layout in self.layouts.values():
+            heights = {k: layout.get(k) for k in ("heightMm", "overallHeightMm")}
+            cfg["profileHeights"][layout["profile"]] = heights
+            leading, trailing = crossings(cfg, layout)
+            slope = tan(radians(layout["leadingAngleDeg"]))
+            travel = [direction*(geometry[f"beam{i}Xmm"]-geometry["beam1Xmm"] -
+                                 (geometry[f"beam{i}Zmm"]-geometry["beam1Zmm"])*slope)
+                      for i in (2, 3)]
+            fast = forward["loadingVelocityMmPerSec"]
+            slow = forward["forwardSlowVelocityMmPerSec"]
+            reserve = ((fast**2-slow**2)/(2*cfg["acceleration"]) +
+                       fast*clamps["maxTickMs"]/1000 + clamps["uncertaintyMm"] + 1/cfg["scale"])
+            require(slow <= fast and forward["forwardBeamOffsetMm"] >= 0 and
+                    min(travel) > reserve and
+                    abs(direction*(leading[2]-leading[0])-travel[1]) <= clamps["uncertaintyMm"],
+                    "INVALID_CONFIG")
+            if cfg["releaseMargin"] is not None:
+                require(all(direction*(clamps["exitXmm"]-x) > clamps["uncertaintyMm"]
+                            for x in trailing), "INVALID_CONFIG")
+            layout.setdefault("trailingAtBeam2Mm", trailing[1])
         require(direction*(clamps["exitXmm"] - drives[-1 if direction == 1 else 0]) > 0 and
                 all(direction*(clamps["exitXmm"] - layout["trailingAtBeam2Mm"]) > clamps["uncertaintyMm"]
                     for layout in self.layouts.values()), "INVALID_CONFIG")
@@ -153,7 +197,14 @@ class Transfer:
             cfg["axes"][p["axis"]] = dict(minMm=lo, maxMm=hi,
                                           speedMmPerSec=p["maxVelocityMmPerSec"],
                                           jog=p["maxJogVelocityMmPerSec"])
-        require(eject["ejectAdvanceVelocityMmPerSec"] <= cfg["ejectSpeed"] <=
+        for layout in self.layouts.values():
+            feed_limit(cfg, layout)
+            leading, trailing = crossings(cfg, layout)
+            limit = min(1e6, MAX_ID/cfg["scale"])
+            require(all(abs(x) <= limit for x in leading) and
+                    all(abs(x+direction*layout["maxLengthMm"]) <= limit
+                        for x in trailing + [cfg["exitMarginMm"]]), "INVALID_CONFIG")
+        require(cfg["releaseSpeed"] <= cfg["ejectSpeed"] <=
                 cfg["axes"]["x"]["speedMmPerSec"], "INVALID_CONFIG")
         for tool in tools:
             require(tool["maxFeedMmPerSec"] <= cfg["maxFeedMmPerSec"] and
@@ -177,7 +228,8 @@ class Transfer:
         pressure = [p for p in self.records if p["section"] == "pressurePoint"]
         require(bool(pressure) == bool(cfg["minimumPressurePsi"]), "INVALID_CONFIG")
         if pressure:
-            require(pressure[0]["pressurePsi"] <= cfg["minimumPressurePsi"] < pressure[-1]["pressurePsi"],
+            require(pressure[0]["pressurePsi"] <= cfg["minimumPressurePsi"] <= pressure[-1]["pressurePsi"]-1 and
+                    cfg["minimumPressureMv"]+100 <= pressure[-1]["inputMv"],
                     "INVALID_CONFIG")
         cfg["minPressurePsi"] = cfg["minimumPressurePsi"]
         for points, x, y in [(pressure, "inputMv", "pressurePsi")] + [

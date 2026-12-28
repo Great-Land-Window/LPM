@@ -124,13 +124,13 @@ class MachineTests(unittest.TestCase):
         self.check("drill", "BUSY", **HOLE)
         self.advance(2)
         pos = self.check("getPosition")
-        self.assertEqual(pos["lineal"], dict(leadingXmm=2000, trailingXmm=0, measuredLengthMm=2000))
+        self.assertEqual(pos["lineal"], dict(leadingXmm=1777.5, trailingXmm=-222.5, measuredLengthMm=2000))
         self.check("findEnd", "accepted", end="leading")
         self.advance(3)
-        self.assertEqual(self.m.status()["lineal"]["trailingXmm"], -2000)
+        self.assertEqual(self.m.status()["lineal"]["trailingXmm"], -1963.5)
         self.check("findEnd", "accepted", end="trailing")
         self.advance(3)
-        self.assertEqual(self.m.status()["lineal"]["trailingXmm"], 0)
+        self.assertEqual(self.m.status()["lineal"]["trailingXmm"], -11.5)
 
     def test_job_tolerance_and_stale_load(self):
         for measured in [1999, 2001, 1998.99, 2001.01]:
@@ -155,7 +155,7 @@ class MachineTests(unittest.TestCase):
 
     def test_custom_tolerance_and_profile_limits(self):
         self.ready(lengthToleranceMm=.1)
-        self.check("loadAndMeasure", "MISSING_MINIMUM", **dict(LOAD, profile="doorSash"))
+        self.check("loadAndMeasure", "UNSUPPORTED_CUT", **dict(LOAD, profile="doorSash"))
         self.check("loadAndMeasure", "UNSUPPORTED_CUT", **dict(LOAD, leadingAngleDeg=30))
         self.load(2000.1)
         self.check("drill", "accepted", **HOLE)
@@ -277,6 +277,7 @@ class MachineTests(unittest.TestCase):
         self.m.set_inputs(estop=False)
         self.check("drill", "FAULT", **HOLE)
         self.check("acknowledge")
+        self.advance(.51)
         self.check("drill", "NO_LOAD", **HOLE)
 
     def test_stop_priority_and_cancellation(self):
@@ -291,7 +292,10 @@ class MachineTests(unittest.TestCase):
         self.assertEqual(self.m.fault, "LOW_PRESSURE")
         self.check("acknowledge", "CAUSE_ACTIVE")
         self.m.set_inputs(pressure=50)
+        self.check("acknowledge", "CAUSE_ACTIVE")
+        self.advance(.11)
         self.check("acknowledge")
+        self.advance(.51)
         self.check("eject", "NO_LOAD", loadId=1)
 
     def test_spindle_reuse_idle_timer_and_switch(self):
@@ -344,6 +348,7 @@ class MachineTests(unittest.TestCase):
         self.check("move", "accepted", axis="y", positionMm=100, speedMmPerSec=.1)
         self.assertEqual(self.advance(121)[0]["reason"], "TIMEOUT")
         self.check("acknowledge")
+        self.advance(.51)
         self.load()
         self.check("drill", "accepted", **HOLE)
         self.assertEqual(self.advance(30)[0]["result"], "complete")
@@ -397,6 +402,7 @@ class MachineTests(unittest.TestCase):
         self.assertTrue(self.m.status()["indicator"]["red"])
         self.m.set_inputs(estop=False)
         self.check("acknowledge")
+        self.advance(.51)
         self.advance(.1)
         self.assertFalse(self.m.status()["indicator"]["red"])
 

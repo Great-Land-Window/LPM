@@ -215,7 +215,7 @@ machine_api test passed with fake ClearCore drivers. check_v1.py validated
   repeated known-length passes. It never writes configuration.
 - [x] Both firmware builds, 21 C++ test programs, six offline Python tests
   and the host API check (379 snapshots, 400 replies) passed. No upload.
-- [ ] Qt and simulator owners should mirror geometry planning, allow beams
+- [ ] Qt owners should mirror geometry planning, allow beams
   above the clamp track, and support review of square-pass measurements.
   Keep existing explicit schema 2 values working.
 - [ ] Verify actual tip datums and beam interception, measured speed ramps,
@@ -232,7 +232,7 @@ machine_api test passed with fake ClearCore drivers. check_v1.py validated
   roller zero. Both ClearCore builds and 21 C++ programs passed. Host API
   checks validated 379 snapshots and 408 replies including readback,
   rejected edits and atomic changes. Qt draftRoundTrip passed. No upload.
-- [ ] Qt and simulator owners should support features.profileHeights,
+- [ ] Qt owners should support features.profileHeights,
   readback, shared per-profile editing, automatic event projection and
   preview of the outline above the clamp track. The draft editor already
   lists numeric fields. Retain the previous wire shape for older peers.
@@ -245,7 +245,7 @@ machine_api test passed with fake ClearCore drivers. check_v1.py validated
   trailing findEnd. See [operator recovery](ethernet-api.md#trailing-reference-before-drilling).
   Both ClearCore builds, 21 host programs and Qt draftRoundTrip passed.
   Host API checks covered 387 snapshots and 414 replies. No upload.
-- [ ] Qt and simulator owners should handle reference phase, signed
+- [ ] Qt owners should handle reference phase, signed
   trailingErrorMm, TRAILING_MISMATCH and ejectRequired across reconnect.
   Offer manual inspection or full reload and measurement after eject.
 - [ ] Commission beam coverage, correction sign, clamp tracking limits,
@@ -285,9 +285,9 @@ machine_api test passed with fake ClearCore drivers. check_v1.py validated
   example omit the retired motor references. Both firmware builds, 21 host
   programs, 387 snapshots, 442 replies and Qt draftRoundTrip passed.
   Coverage includes a longest-stock exit beyond the limit. No upload.
-- [ ] Qt and simulator owners should honor the feature flag, omit both
+- [ ] Qt owners should honor the feature flag, omit both
   retired fields for supporting peers and check the X travel envelope.
-  The simulator accepts records with or without the retired fields. X travel envelope review is still pending.
+  Simulator compatibility is covered in the four-phase handoff below.
 - [ ] Commission the [X limits](machine-config.md#x-soft-limits) including
   repeated loads, maximum stock, both references and final exit clearance.
 
@@ -341,7 +341,7 @@ machine_api test passed with fake ClearCore drivers. check_v1.py validated
 - [x] Both firmware builds, 21 host programs, 386 status snapshots,
   449 replies and Qt draftRoundTrip passed. Host checks include in-flight
   retargeting, miter setback, slow-only start and blocked B2. No upload.
-- [ ] Qt and simulator owners should implement feature negotiation,
+- [ ] Qt owners should implement feature negotiation,
   release speed and margin editing, validation of the two record forms
   and position-based slowdown. Preserve the margin on older connections.
 - [ ] Verify grip loss, braking, coast and actual outfeed clearance for
@@ -353,9 +353,9 @@ machine_api test passed with fake ClearCore drivers. check_v1.py validated
   includes contact. Earlier positive half-widths remain additive.
   Both firmware builds, 21 host programs, 386 snapshots, 449 replies,
   Qt draftRoundTrip and two reference calibration tests passed. No upload.
-- [ ] Qt and simulator owners should support omission with positive margin.
+- [ ] Qt owners should support omission with positive margin.
   See [loading limits](machine-config.md#clamp-loading-speed). Expected
-  length is not currently a trusted input to loadAndMeasure.
+  length never establishes clamp coverage.
 - [ ] Verify timing, contact, tracking uncertainty, midpoint errors and
   short sash handoffs. Confirm individual insets before commissioning.
 
@@ -369,8 +369,8 @@ machine_api test passed with fake ClearCore drivers. check_v1.py validated
   and 48 Python tests passed. Qt HMI and touch suites passed. The one
   failing extension case passed on rerun with current feature flags.
   No upload or machine test.
-- [ ] Simulator owner should implement load-time target binding before
-  advertising the flag. Confirm the minimum for double-miter sash and
+- [x] Simulator binds the target through retries and advertises expectedLoadLength.
+- [ ] Confirm the minimum for double-miter sash and
   verify actual contact insets, response times and B1 lift clearance.
 
 ### Revised stock minimums
@@ -379,7 +379,7 @@ machine_api test passed with fake ClearCore drivers. check_v1.py validated
   sash 450 mm and door sash 500 mm inclusive. Mullion remains open.
   Both firmware builds, 21 host tests, 386 snapshots, 453 replies,
   Qt labels and draftRoundTrip passed. No hardware test.
-- [ ] Simulator owner should align fixture, schema records and bounds.
+- [x] Simulator fixture, schema records and bounds aligned.
   The controller synthetic schema record now uses 450 mm for sash.
 - [ ] Confirm mullion minimum and door sash cut orientation. Review
   [handoff and B1 constraints](machine-config.md#minimum-lengths-for-handoff)
@@ -402,7 +402,7 @@ machine_api test passed with fake ClearCore drivers. check_v1.py validated
   the wheel 1 search restriction above. No wire change. Both ClearCore
   builds, 21 host programs, 379 snapshots and 453 replies passed.
 - [ ] Verify unsupported entry, seating, slip and reversal on hardware.
-  Simulator owners should mirror the infeed exception on unmeasured stock.
+- [x] Simulator defers the infeed wheel until accepted measurement at rest.
 
 ### Manual pneumatics handoff
 
@@ -414,3 +414,27 @@ machine_api test passed with fake ClearCore drivers. check_v1.py validated
 - [ ] Verify B0–B7, I/O-1 and output release on the bench, including loss
   of Ethernet, CCIO link failure and hardwired E-stop. Record results in the
   pin checklist. No physical test or upload performed.
+
+### API and simulator four-phase handoff
+
+- [x] **Production.** Bound expected length through empty retries, measured
+  independently and latched miscuts for ejection. Updated fixture minima
+  and cuts. Added the automatic trailing check, signed slip injection and
+  discrepancy recovery across TCP reconnect. See [scenarios](../simulator/README.md#production-scenarios).
+- [x] **Configuration.** Added height readback, automatic beam projection,
+  leading-tip coordinates, continuous X jog endpoints, optional hard-wheel
+  footprint and both eject forms. Retained legacy surveyed events and
+  numeric X bounds. See [API](ethernet-api.md#profile-heights).
+- [x] **Machine simulation.** Added automatic beam and clamp snapshots,
+  timed seating and release, B1 and adjacent wheel speed limits, tracked
+  eject slowdown, square reference distances and timed servo recovery.
+  Simulated pressure recovery uses psi headroom. Raw mV remains a separate
+  diagnostic sample. The model does not reproduce ADC filtering or timing.
+- [x] **Compatibility.** Added profile boundaries, legacy and projected
+  schema transfers, invalid clearance rollback, slip and clamp faults,
+  TCP reconnect, ejection and recovery tests. See [production tests](../simulator/tests/test_production.py).
+  All 60 Python tests passed, including loopback TCP. The ClearCore host
+  trace passed v1 validation with 379 snapshots and 454 replies.
+- [ ] Verify physical clearances, especially door sash at B1, beam edges,
+  wheel timing, actual slippage, release speed and recovery on the machine.
+  Fixture geometry is synthetic. No firmware upload or machine test here.
