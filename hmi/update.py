@@ -51,14 +51,17 @@ def publish(binary, revision):
 
 
 def desktop_command(executable):
-    return f'Exec=konsole -e /usr/bin/env LPM_UPDATE_DESKTOP=1 "{executable}-update"'
+    return f'Exec="{executable}-update" --desktop'
 
 
 def migrate_shortcuts():
     # Existing updaters import rebuild() from the new checkout after pulling.
     home = Path.home()
     executable = str(home / ".local/bin/lpm").replace("%", "%%")
-    old = f'Exec=konsole --hold -e "{executable}-update"'
+    old_commands = {
+        f'Exec=konsole --hold -e "{executable}-update"',
+        f'Exec=konsole -e /usr/bin/env LPM_UPDATE_DESKTOP=1 "{executable}-update"',
+    }
     desktop = home / "Desktop"
     if shutil.which("xdg-user-dir"):
         path = subprocess.check_output(["xdg-user-dir", "DESKTOP"], text=True).strip()
@@ -69,8 +72,8 @@ def migrate_shortcuts():
         if not entry.is_file() or entry.is_symlink():
             continue
         lines = entry.read_text().splitlines()
-        if old in lines:
-            lines[lines.index(old)] = desktop_command(executable)
+        if old_commands.intersection(lines):
+            lines = [desktop_command(executable) if line in old_commands else line for line in lines]
             entry.write_text("\n".join(lines) + "\n")
 
 
@@ -134,6 +137,17 @@ def update():
         print(f"Installed {new}. Open LPM Simulator to verify.")
 
 
+def launch_desktop_update():
+    with (APP / "desktop-update.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return 0
+        env = dict(os.environ, LPM_UPDATE_DESKTOP="1")
+        return subprocess.call(["konsole", "--separate", "-e", sys.executable,
+                                str(Path(__file__).resolve())], env=env)
+
+
 def main():
     try:
         update()
@@ -149,4 +163,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(launch_desktop_update() if sys.argv[1:] == ["--desktop"] else main())

@@ -1,5 +1,7 @@
 """Run the loopback simulator for the lifetime of the Qt window."""
 import asyncio
+import fcntl
+import subprocess
 import json
 import os
 from pathlib import Path
@@ -65,8 +67,20 @@ async def launch(binary):
         await server.close()
 
 
+def main(binary):
+    runtime = Path(os.environ.get("XDG_RUNTIME_DIR") or
+                   (Path.home() / ".cache" / "lpm"))
+    runtime.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with (runtime / "lpm-simulator-launch.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return subprocess.call([binary, "--activate-simulator"])
+        return asyncio.run(launch(binary))
+
+
 if __name__ == "__main__":
     try:
-        sys.exit(asyncio.run(launch(sys.argv[1])))
+        sys.exit(main(sys.argv[1]))
     except (OSError, ValueError) as error:
         sys.exit(str(error))

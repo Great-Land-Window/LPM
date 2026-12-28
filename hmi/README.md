@@ -22,12 +22,13 @@ menu and desktop folder. Use the shortcut actions for windowed or fullscreen
 launch. To leave fullscreen on the panel, tap **Home → Windowed** or
 **Windowed** in Monitor.
 
-Machine runs one instance per desktop user. Launching Machine again from
-the desktop shortcut, either shortcut action, or the CLI requests focus for
-the existing window and keeps its display mode and ClearCore session.
+Simulator, Monitor and Machine each run one instance per desktop user.
+Launching the same mode again from the desktop shortcut, either shortcut
+action, or the CLI requests focus for the existing window and keeps its
+display mode and connection.
 KDE may deny the focus request under its focus-stealing rules. The repeat
 launch still exits without opening a second window or controller connection.
-Click the existing Machine window or its taskbar entry if focus stays put.
+Click the existing window or its taskbar entry if focus stays put.
 An offscreen Qt test observed that the backend refused to raise the window
 while duplicate launches still exited successfully. Focus behavior on the
 Fedora touchscreen remains to be verified.
@@ -62,7 +63,8 @@ Use the shop network for Git. No credentials are stored by the updater.
    or run `~/.local/bin/lpm-update` as the operator. The desktop shortcut
    shows progress in Konsole and closes it on success. On failure, read the
    error and close the window or press Enter. Existing shortcuts switch to
-   this behavior after one successful update.
+   this behavior after one successful update. While a desktop update is open,
+   repeat launches exit before opening another Konsole window.
 2. The updater waits up to one second for a closing session to exit.
    It reports an active LPM session and another updater separately.
    With no running session or updater it checks for local edits, pulls the

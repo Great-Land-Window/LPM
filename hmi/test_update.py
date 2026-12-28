@@ -36,11 +36,21 @@ class Updates(unittest.TestCase):
             update.migrate_shortcuts()
             for entry in (desktop, menu):
                 self.assertNotIn("--hold", entry.read_text())
-                self.assertIn("LPM_UPDATE_DESKTOP=1", entry.read_text())
+                self.assertIn("--desktop", entry.read_text())
                 self.assertTrue(entry.stat().st_mode & 0o100)
             desktop.write_text("Exec=custom\n")
             update.migrate_shortcuts()
             self.assertEqual(desktop.read_text(), "Exec=custom\n")
+
+    def test_duplicate_desktop_update_skips_konsole(self):
+        with (self.app / "desktop-update.lock").open("a") as lock, \
+                patch.object(update.subprocess, "call", return_value=0) as launch:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.assertEqual(update.launch_desktop_update(), 0)
+            launch.assert_not_called()
+            fcntl.flock(lock, fcntl.LOCK_UN)
+            self.assertEqual(update.launch_desktop_update(), 0)
+            self.assertEqual(launch.call_args.args[0][:3], ["konsole", "--separate", "-e"])
 
     def test_desktop_only_waits_on_failure(self):
         with patch.dict(update.os.environ, LPM_UPDATE_DESKTOP="1"), patch.object(update, "update") as run, \
