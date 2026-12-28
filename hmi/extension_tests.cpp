@@ -196,6 +196,8 @@ private slots:
         auto touch=[&]{return st.view()["touch"].toMap();};
         QTRY_VERIFY(st.view()["idle"].toBool() && st.view()["loaded"].toBool());
         QVERIFY(touch()["active"].toBool());
+        const auto leading=state()["lineal"].toMap()["leadingXmm"];
+        QVERIFY(leading.isValid() && !leading.isNull());
         st.command("spindle",{{"tool",1},{"direction","cw"},{"rpm",9000}});
         QVERIFY(!st.view()["busy"].toBool());
         int count=0;
@@ -211,7 +213,8 @@ private slots:
             }
         }
         auto result=touch()["proposal"].toMap();
-        QCOMPARE(result["offsetXmm"].toDouble(),501.9);
+        // Both touches are 0.1 mm back from the measured start. Add tool radius.
+        QCOMPARE(result["offsetXmm"].toDouble(),leading.toDouble() - 0.1 + 2.0);
         QCOMPARE(result["offsetYmm"].toDouble(),-2.1);
         QCOMPARE(result["toolLengthOffsetMm"].toDouble(),-7.1);
         st.command("touchSave");

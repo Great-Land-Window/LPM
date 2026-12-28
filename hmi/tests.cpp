@@ -244,6 +244,8 @@ private slots:
         QCOMPARE(peer->bytesAvailable(),0);
     }
     void simulator() {
+        // The simulator accepts paired sash mitres. labels() covers mixed ends.
+        const QByteArray scanLabel="LPM1,0007,Smith,E,sash,TT,L,RH,1274.2,45,45;";
         QProcess python;
         python.setProcessChannelMode(QProcess::MergedChannels);
         python.start("python3",{"-m","simulator","--port","0","--length-mm","1273.8"});
@@ -272,7 +274,7 @@ private slots:
         station.command("start");
         QTRY_VERIFY(get("ready").toBool());
         station.setPage(2);
-        station.serialData(label+"\r\n");
+        station.serialData(scanLabel+"\r\n");
         QVERIFY(!get("running").toBool());
         station.command("jogStart",{{"axis","x"},{"velocityMmPerSec",10}});
         QTest::qWait(750);
@@ -286,16 +288,16 @@ private slots:
         QTRY_VERIFY(get("ready").toBool());
 #ifdef Q_OS_UNIX
         QCOMPARE(get("reader").toString(),"USB serial");
-        QCOMPARE(master.write(label.left(10)),10);
+        QCOMPARE(master.write(scanLabel.left(10)),10);
         QTest::qWait(60);
         QVERIFY(!get("running").toBool());
-        QByteArray rest=label.mid(10)+"\r\n"+label+"\r\n";
+        QByteArray rest=scanLabel.mid(10)+"\r\n"+scanLabel+"\r\n";
         QCOMPARE(master.write(rest),rest.size());
         QTRY_VERIFY(get("running").toBool());
 #else
-        station.serialData(label.left(10));
+        station.serialData(scanLabel.left(10));
         QVERIFY(!get("running").toBool());
-        station.serialData(label.mid(10)+"\r\n"+label+"\r\n");
+        station.serialData(scanLabel.mid(10)+"\r\n"+scanLabel+"\r\n");
 #endif
         QVERIFY(get("canPause").toBool());
         station.command("pause");
