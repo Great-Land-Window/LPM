@@ -66,8 +66,9 @@ flag conflicts with previously agreed design decisions.
 
 ## Agent commits
 
-For commits made by Codex in this project, use `GLW-bot` as both author and
-committer with `281790911+GLW-bot@users.noreply.github.com`. Pass the identity
-per command so the developer's own Git settings stay intact. Verify both
-identities before pushing. On this Mac, the `github-bot` SSH alias authenticates
-as `GLW-bot`. Preserve authorship of existing human commits.
+Use BerenV's identity for both author and committer on Codex commits in
+this repository. Pass `-c user.name="Beren Vonnahme"` and
+`-c user.email=beren@enteuxis.org` to Git per command. Leave global Git
+settings unchanged. Verify both identities before pushing. Authenticate
+pushes as BerenV. Reserve GLW-bot for review. Preserve the authorship of
+other contributors' commits.
