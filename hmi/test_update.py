@@ -36,10 +36,29 @@ class Updates(unittest.TestCase):
                 update.rebuild("candidate")
         self.assertEqual((self.app / "current").resolve(), self.old)
 
-    def test_running_session(self):
+    def test_closing_session(self):
+        path = self.app / "session.lock"
+        with path.open("a") as session, path.open("a") as updater:
+            fcntl.flock(session, fcntl.LOCK_SH)
+            with patch.object(update.time, "sleep", side_effect=lambda _: session.close()) as wait:
+                update.lock_for_update(updater)
+                wait.assert_called_once()
+            with path.open("a") as other, self.assertRaises(BlockingIOError):
+                fcntl.flock(other, fcntl.LOCK_SH | fcntl.LOCK_NB)
+
+    @patch("hmi.update.time.sleep")
+    def test_other_updater(self, _sleep):
+        with (self.app / "session.lock").open("a") as lock, patch.object(update, "git") as git:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            with self.assertRaisesRegex(SystemExit, "update is already running"):
+                update.update()
+            git.assert_not_called()
+
+    @patch("hmi.update.time.sleep")
+    def test_running_session(self, _sleep):
         with (self.app / "session.lock").open("a") as lock, patch.object(update, "git") as git:
             fcntl.flock(lock, fcntl.LOCK_SH)
-            with self.assertRaisesRegex(SystemExit, "Close all"):
+            with self.assertRaisesRegex(SystemExit, "session is still running"):
                 update.update()
             git.assert_not_called()
 

@@ -51,7 +51,9 @@ Use the shop network for Git. No credentials are stored by the updater.
 1. Finish work and close every LPM mode. Open **Update LPM** on the desktop
    or run `~/.local/bin/lpm-update` as the operator. The desktop shortcut
    keeps Konsole open for Git prompts, build output and errors.
-2. The updater checks for running sessions and local edits, pulls the
+2. The updater waits up to one second for a closing session to exit.
+   It reports an active LPM session and another updater separately.
+   With no running session or updater it checks for local edits, pulls the
    tracking branch with fast-forward only and checks that HEAD matches
    upstream. It will also rebuild an already-current checkout. It runs
    CMake in a fresh directory, all Qt tests and the simulator suite.

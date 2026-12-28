@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 APP = Path(os.getenv("XDG_DATA_HOME") or Path.home() / ".local/share") / "lpm"
@@ -64,14 +65,32 @@ def rebuild(revision):
         publish(Path(build) / "lpm-hmi", revision)
 
 
+def lock_for_update(lock):
+    # Launchers hold shared locks. Only an updater holds an exclusive lock.
+    # Allow the simulator to finish shutting down after its Qt window closes.
+    for attempt in range(11):
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return
+        except BlockingIOError:
+            if attempt < 10:
+                time.sleep(0.1)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except BlockingIOError:
+        raise SystemExit("An LPM update is already running.") from None
+    # The last session may have exited between the two probes.
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        raise SystemExit("An LPM session is still running. Close it and retry Update LPM.") from None
+
+
 def update():
     if not (APP / "current").is_symlink():
         raise SystemExit("Run hmi/install-fedora.py once to enable updates")
     with (APP / "session.lock").open("a") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise SystemExit("Close all LPM windows and other updaters before updating.")
+        lock_for_update(lock)
         old = clean_revision()
         upstream = git("rev-parse", "--abbrev-ref", "@{upstream}")
         print(f"Checkout {old} tracking {upstream}", flush=True)
