@@ -9,6 +9,12 @@
 #include <QDateTime>
 #include <QUuid>
 
+static void tracePneumatics(const char *direction, const QJsonObject &message) {
+    if (qEnvironmentVariableIntValue("LPM_TRACE_PNEUMATICS") == 1)
+        qInfo().noquote() << "Pneumatics" << direction
+                          << QJsonDocument(message).toJson(QJsonDocument::Compact);
+}
+
 Station::Station(QString directory, MachineDraft *draft, QHostAddress host, quint16 tcpPort)
     :machine(draft),address(host),port(tcpPort),dir(directory) {
     if (machine) connect(machine,&MachineDraft::changed,this,[this]{
@@ -219,6 +225,7 @@ void Station::send(QString name,QJsonObject data) {
     data["id"]=++nextId; data["v"]=1; data["cmd"]=name;
     auto line=QJsonDocument(data).toJson(QJsonDocument::Compact)+'\n';
     if (line.size()>512 || socket.write(line)!=line.size()) {offline("Send failed");return;}
+    if (name=="pneumaticTest") tracePneumatics("TX",data);
     // A lease renewal never changes the output selection or disables the buttons.
     if (name=="pneumaticTest" && data["output"]==0 && data["on"]==true) name="airRenew";
     pending[nextId]=name; deadlines.insert(nextId,QDeadlineTimer(3000)); emit changed();
@@ -241,6 +248,9 @@ void Station::eventLine(QJsonObject data) {
             !data.contains("activeTool") || !data.contains("loadId") || !data.contains("configuredRevision")) {
             offline(physical()?"Expected ClearCore machine v1":"Expected writable simulator v1"); return;
         }
+        if (data.contains("pneumaticTest"))
+            tracePneumatics("RX status",{{"pneumaticTest",data["pneumaticTest"]},
+                {"beamBlocked",data["beamBlocked"]},{"estop",data["estop"]},{"fault",data["fault"]}});
         bool first=status.isEmpty();
         status=data; age.restart(); positions={};
         bool fault=data["estop"].toBool() || !data["fault"].isNull() || data["recoveryRequired"].toBool();
@@ -287,6 +297,8 @@ void Station::eventLine(QJsonObject data) {
     }
     const int id=data["id"].toInt();
     if (!pending.contains(id)) {offline("Unmatched response");return;}
+    if (pending.value(id)=="pneumaticTest" || pending.value(id)=="airRenew")
+        tracePneumatics("RX reply",data);
     if (data["result"]=="accepted") {
         accepted.insert(id);
         deadlines.insert(id,QDeadlineTimer(4000));

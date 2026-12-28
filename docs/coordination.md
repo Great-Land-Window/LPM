@@ -487,3 +487,18 @@ and physical trip and recovery tests remain open.
 - [ ] Verify physical clearances, especially door sash at B1, beam edges,
   wheel timing, actual slippage, release speed and recovery on the machine.
   Fixture geometry is synthetic. No firmware upload or machine test here.
+
+### Clamp 3 release investigation
+
+- [x] A synthetic Qt touch on Clamp 3 sent output 3 ON and received a
+  complete reply and an ON status. The button stayed ON across lease renewals.
+  The controller host test against the firmware at e0c879a confirmed that blocking B1 after output 3 ON
+  clears every output and publishes null test channels without another request.
+- [ ] Capture a tap on the NUC with the affected ClearCore. Close the running
+  Machine window and launch with
+  `LPM_TRACE_PNEUMATICS=1 ~/.local/bin/lpm machine --fullscreen` from Konsole.
+  The trace shows transmitted commands, replies by request ID, test states,
+  beam state, E-stop and fault. Output 0 ON is a lease renewal. Compare an
+  output 0 OFF request with a controller status that clears all channels
+  without an OFF request. Check the beam indicators during Clamp 3 travel
+  if the controller clears the channels.

@@ -214,6 +214,17 @@ private slots:
             auto center=item->mapToScene(item->boundingRect().center());
             tap(center.x(),center.y());
         };
+        auto clamp3=visualItem(window->contentItem(),"pneumatic3");
+        QVERIFY(clamp3);
+        QTRY_VERIFY(clamp3->isEnabled());
+        auto clamp3Center=clamp3->mapToScene(clamp3->boundingRect().center()).toPoint();
+        QTest::touchEvent(window,screen).press(0,clamp3Center,window);
+        QTest::touchEvent(window,screen).release(0,clamp3Center,window);
+        QTRY_VERIFY(airState().value(2).toBool());
+        QTest::qWait(3300);
+        QVERIFY(airState().value(2).toBool());
+        toggle(3);
+        QTRY_VERIFY(!airState().value(2).toBool());
         toggle(8);
         QTRY_VERIFY(airState().value(7).toBool());
         toggle(9);
