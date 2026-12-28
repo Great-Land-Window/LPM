@@ -8,6 +8,13 @@
 #include <QQuickStyle>
 #include <QDir>
 #include <QTemporaryDir>
+#include <QElapsedTimer>
+#include <QLocalServer>
+#include <QLocalSocket>
+#include <QLockFile>
+#include <QStandardPaths>
+#include <QThread>
+#include <memory>
 
 int main(int argc,char **argv) {
     QGuiApplication app(argc,argv);
@@ -43,6 +50,37 @@ int main(int argc,char **argv) {
             return 2;
         }
     }
+    std::unique_ptr<QLockFile> machineLock;
+    QLocalServer machineActivation;
+    if (physical>0) {
+        const auto runtime=QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
+        if (runtime.isEmpty() || !QDir().mkpath(runtime)) {
+            qWarning("Cannot access the Machine instance directory");
+            return 1;
+        }
+        const auto socketPath=QDir(runtime).filePath("lpm-machine");
+        machineLock=std::make_unique<QLockFile>(socketPath+".lock");
+        machineLock->setStaleLockTime(0);
+        QElapsedTimer startup;
+        startup.start();
+        while (!machineLock->tryLock()) {
+            if (machineLock->error()!=QLockFile::LockFailedError || startup.elapsed()>=5000) {
+                qWarning("Cannot reach the running LPM Machine instance");
+                return 1;
+            }
+            QLocalSocket activation;
+            activation.connectToServer(socketPath);
+            if (activation.waitForConnected(100)) return 0;
+            QThread::msleep(25);
+        }
+        // Only the lock owner can remove a socket left by an interrupted run.
+        QLocalServer::removeServer(socketPath);
+        machineActivation.setSocketOptions(QLocalServer::UserAccessOption);
+        if (!machineActivation.listen(socketPath)) {
+            qWarning() << "Cannot listen for Machine activation:" << machineActivation.errorString();
+            return 1;
+        }
+    }
     Station station(preview>0?tmp.path():dir,&machine,endpoint);
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty("machineDraft",&machine);
@@ -51,6 +89,13 @@ int main(int argc,char **argv) {
     if (engine.rootObjects().isEmpty()) return 1;
     auto window=qobject_cast<QQuickWindow*>(engine.rootObjects().first());
     if (args.contains("--fullscreen")) window->showFullScreen();
+    QObject::connect(&machineActivation,&QLocalServer::newConnection,window,[&]{
+        while (auto *request=machineActivation.nextPendingConnection()) {
+            request->deleteLater();
+            window->raise();
+            window->requestActivate();
+        }
+    });
     QObject::connect(&app,&QGuiApplication::applicationStateChanged,&station,
         [&](auto state){station.setActive(state==Qt::ApplicationActive);});
     QObject::connect(&app,&QGuiApplication::aboutToQuit,&station,&Station::stopJog);

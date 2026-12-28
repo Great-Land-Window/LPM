@@ -22,6 +22,16 @@ menu and desktop folder. Use the shortcut actions for windowed or fullscreen
 launch. To leave fullscreen on the panel, tap **Home → Windowed** or
 **Windowed** in Monitor.
 
+Machine runs one instance per desktop user. Launching Machine again from
+the desktop shortcut, either shortcut action, or the CLI requests focus for
+the existing window and keeps its display mode and ClearCore session.
+KDE may deny the focus request under its focus-stealing rules. The repeat
+launch still exits without opening a second window or controller connection.
+Click the existing Machine window or its taskbar entry if focus stays put.
+An offscreen Qt test observed that the backend refused to raise the window
+while duplicate launches still exited successfully. Focus behavior on the
+Fedora touchscreen remains to be verified.
+
 - Omit `--fullscreen` for windowed shortcuts. Set `--address IP` to change
   the provisional controller address. Verify the isolated network first.
 - Add `--autostart simulator` to launch at KDE login. The other choices are
