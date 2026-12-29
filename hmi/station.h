@@ -47,7 +47,7 @@ private:
     QJsonArray transfer, installed;
     QString transferError;
     void matchSavedImage();
-    QJsonObject features;
+    QJsonObject features, localJogLimits;
     QSet<int> accepted;
     TouchOff touch;
     int captureId=0;

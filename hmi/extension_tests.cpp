@@ -114,7 +114,8 @@ private slots:
         auto config=[&](bool enabled){
             push(peer,{{"v",1},{"id",read()["id"]},{"result","complete"},{"commissioned",false},
                 {"physicalRevision",QJsonValue::Null},{"revision",1},
-                {"features",QJsonObject{{"localStartupJog",enabled}}}});
+                {"features",QJsonObject{{"localStartupJog",enabled}}},
+                {"localJogLimitsMmPerSec",QJsonObject{{"y",25},{"z",25}}}});
         };
         push(peer,frame);
         QTRY_VERIFY(peer->canReadLine());
@@ -141,15 +142,15 @@ private slots:
         QTRY_VERIFY(get("canJog").toBool());
         const auto limits=get("jogLimits").toMap();
         QCOMPARE(limits["x"].toInt(),0);
-        QCOMPARE(limits["y"].toInt(),5);
-        QCOMPARE(limits["z"].toInt(),5);
+        QCOMPARE(limits["y"].toInt(),25);
+        QCOMPARE(limits["z"].toInt(),25);
         for (QString cmd:{"move","eject","spindle","drill","loadAndMeasure","testJog","indicator","touchLoad"})
             st.command(cmd,{{"axis","y"},{"velocityMmPerSec",5},{"positionMm",1},{"rpm",0}});
         st.setPage(5);
         st.command("transfer");
         st.setPage(2);
         st.command("jogStart",{{"axis","x"},{"velocityMmPerSec",5}});
-        st.command("jogStart",{{"axis","y"},{"velocityMmPerSec",5.1}});
+        st.command("jogStart",{{"axis","y"},{"velocityMmPerSec",25.1}});
         QTest::qWait(100);
         QCOMPARE(peer->bytesAvailable(),0);
         for (QString axis:{"y","z"}) {

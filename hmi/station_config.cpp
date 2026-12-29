@@ -30,7 +30,13 @@ bool Station::canJog() const {
 }
 
 QVariantMap Station::jogLimits() const {
-    if (localStartupJog()) return {{"x",0},{"y",5},{"z",5}};
+    if (localStartupJog()) {
+        const auto limit = [&](const char *axis) {
+            const double value = localJogLimits.value(axis).toDouble(5);
+            return qMax(0.0, value);
+        };
+        return {{"x",0},{"y",limit("y")},{"z",limit("z")}};
+    }
     const double fallback=physical() || physicalRevision ? 0 : 50;
     QVariantMap limits{{"x",fallback},{"y",fallback},{"z",fallback}};
     for (const auto &entry:installed) {
@@ -125,6 +131,7 @@ void Station::readConfig(QJsonObject reply, bool commit) {
     configKnown=true;
     commissioned=reply["commissioned"].toBool();
     features=reply["features"].toObject();
+    localJogLimits=reply["localJogLimitsMmPerSec"].toObject();
     installed={};
     if (commit) {
         auto records=transfer;
