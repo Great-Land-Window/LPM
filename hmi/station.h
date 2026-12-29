@@ -76,6 +76,7 @@ private:
     QHash<int,QString> pending;
     QHash<int,QDeadlineTimer> deadlines;
     QJsonObject jog;
+    QString spindleMessage;
     bool jogStopConfirmed=false;
     QByteArray buffer;
     bool discard=false, active=true, initialized=false, hold=false, matched=false;

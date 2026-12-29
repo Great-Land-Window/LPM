@@ -517,4 +517,9 @@ and physical trip and recovery tests remain open.
 - [x] Hold-to-run buttons request a jog stop when the pointer leaves the button,
   releases, or the gesture is cancelled. Sliding back inside cannot restart
   the jog without a new press. Qt exercises the drag-off sequence with touch.
+- [x] Manual axis readouts use periodic status. Spindle test shows when
+  a request is pending or the controller rejects a restart during coast.
+  The Qt loopback test stops and restarts the same spindle without
+  reselecting it. A rejected start requires a fresh operator press.
+  Spindle test displays periodic RPM feedback for the selected spindle.
 - [ ] Verify the startup sequence and Y/Z movement on the machine.

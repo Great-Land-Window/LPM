@@ -194,6 +194,14 @@ private slots:
         capture("qt-manual");
         tap(400,245);
         QCOMPARE(window->property("manual").toInt(),1);
+        auto rpmReadout=window->findChild<QQuickItem*>("selectedSpindleRpm");
+        QVERIFY(rpmReadout);
+        QCOMPARE(rpmReadout->property("text").toString(),QString("Actual — RPM"));
+        station.command("spindle",{{"tool",1},{"rpm",9000},{"direction","cw"}});
+        QTRY_COMPARE(rpmReadout->property("text").toString(),QString("Actual 9000 RPM"));
+        station.command("spindle",{{"tool",1},{"rpm",0}});
+        QTRY_COMPARE(rpmReadout->property("text").toString(),QString("Actual — RPM"));
+        QTRY_VERIFY(station.view()["idle"].toBool());
         capture("qt-spindle-test");
         tap(640,245);
         QCOMPARE(window->property("manual").toInt(),2);

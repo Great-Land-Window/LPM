@@ -128,7 +128,7 @@ QVariantMap Station::view() const {
         {"retry",retry},{"recovering",recovering},{"cancelling",pending.values().contains("cancel") || data["cancelPending"].toBool()},{"machineMode",physical() || physicalRevision>0},
         {"physicalRevision",physicalRevision},{"configKnown",configKnown},{"commissioned",commissioned},
         {"canTransfer",canTransfer()},{"transfer",!transfer.isEmpty()},
-        {"localStartupJog",local},{"canJog",canJog()},{"jogLimits",jogLimits()},{"features",features.toVariantMap()},
+        {"spindleMessage",spindleMessage},{"localStartupJog",local},{"canJog",canJog()},{"jogLimits",jogLimits()},{"features",features.toVariantMap()},
         {"canTestAir",canTestAir()},{"testJog",canTestJog()},{"controls",permitted},{"touch",touch.view()},
         {"online",live()},{"s",data.toVariantMap()},{"pos",positions.toVariantMap()},
         {"message",message},{"error",error},{"reader",physical()?"Scanner disabled":reader.isOpen()?"USB serial":readerError.isEmpty()?"Sample scans":readerError},
@@ -221,6 +221,7 @@ void Station::offline(QString reason) {
     airPageActive=false; recovering=false; retry=false; accepted.clear(); transfer={}; features={}; configKnown=false; commissioned=false;
     touch={}; captureId=0; touchMove.clear();
     if (physical() || physicalRevision) initialized=false;
+    spindleMessage.clear();
     status={}; positions={}; age.invalidate(); pending.clear(); deadlines.clear();
     jogTimer.stop(); jog={}; jogStopConfirmed=false; calculationTimer.stop();
     if (cycle.isEmpty()) {hold=false; stage="Waiting";}
@@ -234,6 +235,8 @@ void Station::offline(QString reason) {
 void Station::send(QString name,QJsonObject data) {
     if (pending.size()>=24 || !live() || nextId==INT_MAX) {offline("Session unavailable");return;}
     data["id"]=++nextId; data["v"]=1; data["cmd"]=name;
+    if (name=="spindle")
+        spindleMessage=data["rpm"].toInt()>0 ? "Starting spindle…" : "Stopping spindle…";
     auto line=QJsonDocument(data).toJson(QJsonDocument::Compact)+'\n';
     if (line.size()>512 || socket.write(line)!=line.size()) {offline("Send failed");return;}
     if (name=="pneumaticTest") tracePneumatics("TX",data);
@@ -264,6 +267,7 @@ void Station::eventLine(QJsonObject data) {
                 {"beamBlocked",data["beamBlocked"]},{"estop",data["estop"]},{"fault",data["fault"]}});
         bool first=status.isEmpty();
         jogStopConfirmed=false;
+        if (status["state"]=="awaitSpindleStatus") spindleMessage.clear();
         status=data; age.restart(); positions={};
         bool fault=data["estop"].toBool() || !data["fault"].isNull() || data["recoveryRequired"].toBool();
         if (first && machine) send("configStatus");
@@ -320,6 +324,13 @@ void Station::eventLine(QJsonObject data) {
     auto name=pending.take(id);
     if (data["result"]!="complete") {
         QString why=name+" • "+data["reason"].toString("Invalid response");
+        if (name=="spindle") {
+            if (data["reason"]=="SPINDLE_ACTIVE" && status["activeTool"].isNull())
+                spindleMessage="Spindle coast delay. Wait, then tap Start again.";
+            else if (data["reason"]=="BUSY")
+                spindleMessage="Controller busy. Wait for it to settle, then try again.";
+            else spindleMessage=why;
+        }
         if (name=="jogStart") stopJog();
         if (name=="configAbort" && !transferError.isEmpty()) {
             notify(transferError+" • "+data["reason"].toString());return;
@@ -509,7 +520,10 @@ void Station::finish(QString name,QJsonObject reply) {
     } else if (name=="move" && touch.active()) {
         touch.moved(touchMove,touchDelta);
         touchMove.clear();
-    } else if (name=="spindle") { status["state"]="awaitSpindleStatus"; }
+    } else if (name=="spindle") {
+        status["state"]="awaitSpindleStatus";
+        spindleMessage="Waiting for spindle status…";
+    }
     else if (name=="configure") {
         if (reply["revision"].toInt()!=revision) {offline("Wrong configuration revision");return;}
         send("startup");

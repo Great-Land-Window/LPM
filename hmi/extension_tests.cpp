@@ -120,7 +120,7 @@ private slots:
         auto config=[&](bool enabled){
             push(peer,{{"v",1},{"id",read()["id"]},{"result","complete"},{"commissioned",false},
                 {"physicalRevision",QJsonValue::Null},{"revision",1},
-                {"features",QJsonObject{{"localStartupJog",enabled}}},
+                {"features",QJsonObject{{"localStartupJog",enabled},{"localSpindleTest",enabled && xLimit>0}}},
                 {"localJogLimitsMmPerSec",QJsonObject{{"x",xLimit},{"y",25},{"z",25}}}});
         };
         push(peer,frame);
@@ -150,8 +150,9 @@ private slots:
         QCOMPARE(limits["x"].toInt(),xLimit);
         QCOMPARE(limits["y"].toInt(),25);
         QCOMPARE(limits["z"].toInt(),25);
-        for (QString cmd:{"move","eject","spindle","drill","loadAndMeasure","testJog","indicator","touchLoad"})
+        for (QString cmd:{"move","eject","drill","loadAndMeasure","testJog","indicator","touchLoad"})
             st.command(cmd,{{"axis","y"},{"velocityMmPerSec",5},{"positionMm",1},{"rpm",0}});
+        if (!xLimit) st.command("spindle",{{"tool",1},{"rpm",9000},{"direction","cw"}});
         st.setPage(5);
         st.command("transfer");
         st.setPage(2);
@@ -186,6 +187,48 @@ private slots:
             push(peer,{{"v",1},{"id",stop["id"]},{"result","complete"}});
             QTRY_VERIFY(get("canJog").toBool());
             QVERIFY(!get("idle").toBool()); // Other controls still use actual status.
+        }
+        if (xLimit>0) {
+            frame["state"]="idle";
+            push(peer,frame);
+            QTRY_VERIFY(get("idle").toBool());
+            const QVariantMap start{{"tool",1},{"rpm",9000},{"direction","cw"}};
+            st.command("spindle",start);
+            QTRY_VERIFY(peer->canReadLine());
+            auto request=read();
+            QCOMPARE(request["cmd"].toString(),"spindle");
+            QCOMPARE(request["rpm"].toInt(),9000);
+            frame["activeTool"]=1;
+            push(peer,{{"v",1},{"id",request["id"]},{"result","complete"}});
+            push(peer,frame);
+            QTRY_COMPARE(get("s").toMap()["activeTool"].toInt(),1);
+            st.command("spindle",{{"tool",1},{"rpm",0}});
+            QTRY_VERIFY(peer->canReadLine());
+            request=read();
+            QCOMPARE(request["rpm"].toInt(),0);
+            frame["activeTool"]=QJsonValue::Null;
+            push(peer,{{"v",1},{"id",request["id"]},{"result","complete"}});
+            push(peer,frame);
+            QTRY_VERIFY(get("canJog").toBool());
+
+            st.command("spindle",start);
+            QTRY_VERIFY(peer->canReadLine());
+            request=read();
+            push(peer,{{"v",1},{"id",request["id"]},{"result","rejected"},{"reason","SPINDLE_ACTIVE"}});
+            QTRY_VERIFY(get("spindleMessage").toString().contains("coast delay"));
+            QTest::qWait(100);
+            QCOMPARE(peer->bytesAvailable(),0); // A new press is required.
+            st.command("spindle",start);
+            QTRY_VERIFY(peer->canReadLine());
+            request=read();
+            QCOMPARE(request["tool"].toInt(),1);
+            QCOMPARE(request["rpm"].toInt(),9000);
+            push(peer,{{"v",1},{"id",request["id"]},{"result","complete"}});
+            frame["activeTool"]=1;
+            push(peer,frame);
+            QTRY_COMPARE(get("s").toMap()["activeTool"].toInt(),1);
+            QVERIFY(get("spindleMessage").toString().isEmpty());
+            frame["activeTool"]=QJsonValue::Null;
         }
         peer->disconnectFromHost();
         QTRY_VERIFY(!get("online").toBool());

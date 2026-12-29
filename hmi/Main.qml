@@ -466,12 +466,11 @@ ApplicationWindow {
                         Repeater {
                             model:["x","y","z"]
                             TapButton {
-                                text:modelData.toUpperCase()+"    "+mm(v.pos.commandedMm?v.pos.commandedMm[modelData]:s.axes?s.axes[modelData].positionMm:null)
+                                text:modelData.toUpperCase()+"    "+mm(s.commandedMm ? s.commandedMm[modelData] : null)
                                 primary:axis===modelData; enabled:!v.busy && (!v.localStartupJog || v.jogLimits[modelData]>0)
                                 onClicked:axis=modelData
                             }
                         }
-                        TapButton { text:"Get position";enabled:v.online;onClicked:station.command("getPosition") }
                         TapButton { text:"Cancel move";warning:true;enabled:v.busy&&!v.running;onClicked:station.command("cancel") }
                     }
                     Row {
@@ -524,11 +523,21 @@ ApplicationWindow {
                 }
                 Column {
                     visible:manual===1; x:24;y:18;spacing:14
-                    Display {text:v.localStartupJog?"Unloaded spindle test":"Unloaded spindle test   /   Release a test jog to stop both the axis and spindle"}
+                    Display {
+                        text:v.spindleMessage || (v.localStartupJog?"Unloaded spindle test":
+                            "Unloaded spindle test   /   Release a test jog to stop both the axis and spindle")
+                    }
                     Row {
                         spacing:14
                         Repeater {model:3;TapButton {text:"Spindle "+(index+1);primary:tool===index+1;enabled:!s.activeTool;onClicked:tool=index+1}}
-                        TapButton {text:rpm+" RPM"; onClicked:edit("Speed · RPM",rpm,n=>rpm=n)}
+                        TapButton {text:"Set "+rpm+" RPM"; onClicked:edit("Speed · RPM",rpm,n=>rpm=n)}
+                        Display {
+                            objectName:"selectedSpindleRpm"
+                            width:208; height:82; font.pixelSize:21
+                            horizontalAlignment:Text.AlignHCenter
+                            property var feedback: s.spindleRpm ? s.spindleRpm[tool-1] : null
+                            text:feedback==null ? "Actual — RPM" : "Actual "+Math.round(feedback)+" RPM"
+                        }
                     }
                     Row {
                         spacing:14
