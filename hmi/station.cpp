@@ -408,7 +408,7 @@ void Station::command(QString name,QVariantMap fields) {
 }
 
 bool Station::canTestAir() const {
-    return live() && active && page==2 && features["localStartupJog"]!=true && features["pneumaticTest"].toBool()
+    return live() && active && page==2 && features["pneumaticTest"].toBool()
         && status["pneumaticTest"].toArray().size()==9 && !busy() && !hold
         && !recovering && !touch.active() && transfer.isEmpty() && cycle.isEmpty()
         && status["estop"]==false && status["fault"].isNull() && !status["recoveryRequired"].toBool()

@@ -32,10 +32,10 @@ bool Station::canJog() const {
 QVariantMap Station::jogLimits() const {
     if (localStartupJog()) {
         const auto limit = [&](const char *axis) {
-            const double value = localJogLimits.value(axis).toDouble(5);
+            const double value = localJogLimits.value(axis).toDouble(QString(axis) == "x" ? 0 : 5);
             return qMax(0.0, value);
         };
-        return {{"x",0},{"y",limit("y")},{"z",limit("z")}};
+        return {{"x",limit("x")},{"y",limit("y")},{"z",limit("z")}};
     }
     const double fallback=physical() || physicalRevision ? 0 : 50;
     QVariantMap limits{{"x",fallback},{"y",fallback},{"z",fallback}};
@@ -144,7 +144,7 @@ void Station::readConfig(QJsonObject reply, bool commit) {
         status["homed"]=false;
     }
     if (!image) {
-        if (localStartupJog()) notify("Startup and Y/Z jog only");
+        if (localStartupJog()) notify("Local machine testing");
         else if (physical()) notify("Controller settings • transfer a reviewed configuration");
         return;
     }

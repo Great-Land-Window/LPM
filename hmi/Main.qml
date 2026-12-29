@@ -47,7 +47,7 @@ ApplicationWindow {
     onVChanged: {
         if (v.canPause && pad && pad.visible) pad.close()
         if (v.localStartupJog) {
-            if (axis==="x") axis="y"
+            if (axis==="x" && !v.jogLimits.x) axis="y"
             if (manual!==0) manual=0
         }
     }
@@ -198,7 +198,7 @@ ApplicationWindow {
                      v.running ? v.name+"  ·  "+v.step+" / "+v.count+" steps complete" : v.reader))
             }
             TapButton { visible: v.running && page!==1; text:"View cycle"; primary:true; onClicked:page=1 }
-            Display { visible: !v.running || page===1; text:v.localStartupJog?"Startup and Y/Z jog only":v.physical?"CLEARCORE":"TEST DATA"; color:"#815213";font.bold:true;font.pixelSize:18 }
+            Display { visible: !v.running || page===1; text:v.localStartupJog?"Local machine testing":v.physical?"CLEARCORE":"TEST DATA"; color:"#815213";font.bold:true;font.pixelSize:18 }
         }
     }
 
@@ -377,7 +377,7 @@ ApplicationWindow {
                 spacing:15
                 Repeater {
                     model:["Axes","Spindle test","Lights & beep","Tool touch-off","Pneumatics"]
-                    TapButton {Layout.fillWidth:true;text:modelData;primary:manual===index;enabled:!v.localStartupJog || index===0;onClicked:{station.stopJog();if (manual===4 && index!==4) station.stopPneumatics();manual=index}}
+                    TapButton {Layout.fillWidth:true;text:modelData;primary:manual===index;enabled:!v.localStartupJog || index===0 || (index===4 && !!v.features.pneumaticTest);onClicked:{station.stopJog();if (manual===4 && index!==4) station.stopPneumatics();manual=index}}
                 }
             }
             Card {
@@ -428,7 +428,7 @@ ApplicationWindow {
                             model:["x","y","z"]
                             TapButton {
                                 text:modelData.toUpperCase()+"    "+mm(v.pos.commandedMm?v.pos.commandedMm[modelData]:s.axes?s.axes[modelData].positionMm:null)
-                                primary:axis===modelData; enabled:!v.busy && (!v.localStartupJog || modelData!=="x")
+                                primary:axis===modelData; enabled:!v.busy && (!v.localStartupJog || v.jogLimits[modelData]>0)
                                 onClicked:axis=modelData
                             }
                         }
