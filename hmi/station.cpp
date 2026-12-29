@@ -362,7 +362,8 @@ void Station::command(QString name,QVariantMap fields) {
     if (status["ejectRequired"].toBool() && name!="eject" && name!="getPosition" && name!="indicator" && name!="acknowledge" && name!="pause") return;
     const bool local=localStartupJog();
     if (!controls() && name!="getPosition" && name!="pause" && name!="acknowledge" &&
-        !(local && (name=="start" || name=="jogStart" || name=="resume" || name=="cancel"))) return;
+        !(local && (name=="start" || name=="jogStart" || name=="resume" || name=="cancel" ||
+                     (name=="spindle" && features["localSpindleTest"]==true)))) return;
     if (name.startsWith("touch")) {touchCommand(name,data);return;}
     if (name=="start" && view()["canStart"].toBool()) {
         initialized=false;

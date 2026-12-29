@@ -377,7 +377,7 @@ ApplicationWindow {
                 spacing:15
                 Repeater {
                     model:["Axes","Spindle test","Lights & beep","Tool touch-off","Pneumatics"]
-                    TapButton {Layout.fillWidth:true;text:modelData;primary:manual===index;enabled:!v.localStartupJog || index===0 || (index===4 && !!v.features.pneumaticTest);onClicked:{station.stopJog();if (manual===4 && index!==4) station.stopPneumatics();manual=index}}
+                    TapButton {Layout.fillWidth:true;text:modelData;primary:manual===index;enabled:!v.localStartupJog || index===0 || (index===1 && !!v.features.localSpindleTest) || (index===4 && !!v.features.pneumaticTest);onClicked:{station.stopJog();if (manual===4 && index!==4) station.stopPneumatics();manual=index}}
                 }
             }
             Card {
@@ -485,7 +485,7 @@ ApplicationWindow {
                 }
                 Column {
                     visible:manual===1; x:24;y:18;spacing:14
-                    Display {text:"Unloaded spindle test   /   Release a test jog to stop both the axis and spindle"}
+                    Display {text:v.localStartupJog?"Unloaded spindle test · CW only · 1,000–3,000 RPM":"Unloaded spindle test   /   Release a test jog to stop both the axis and spindle"}
                     Row {
                         spacing:14
                         Repeater {model:3;TapButton {text:"Spindle "+(index+1);primary:tool===index+1;enabled:!s.activeTool;onClicked:tool=index+1}}
@@ -495,7 +495,7 @@ ApplicationWindow {
                         spacing:14
                         Repeater {
                             model:["cw","ccw"]
-                            TapButton {text:"Start "+modelData.toUpperCase();enabled:manualCard.available&&rpm>0&&!s.activeTool;onClicked:station.command("spindle",{tool:tool,rpm:rpm,direction:modelData})}
+                            TapButton {text:"Start "+modelData.toUpperCase();enabled:!s.activeTool && (v.localStartupJog ? v.features.localSpindleTest && v.canJog && modelData==="cw" && rpm>=1000 && rpm<=3000 : manualCard.available && rpm>0);onClicked:station.command("spindle",{tool:tool,rpm:rpm,direction:modelData})}
                         }
                         TapButton {text:"Stop spindle";warning:true;enabled:v.online&&!v.running;onClicked:station.command("spindle",{tool:s.activeTool || tool,rpm:0})}
                     }
