@@ -97,7 +97,13 @@ private slots:
         QTest::qWait(100);
         QCOMPARE(peer->bytesAvailable(),0);
     }
+    void localStartupJog_data() {
+        QTest::addColumn<int>("xLimit");
+        QTest::newRow("YZ only") << 0;
+        QTest::newRow("XYZ at 25 mm/s") << 25;
+    }
     void localStartupJog() {
+        QFETCH(int,xLimit);
         QTcpServer server;
         QVERIFY(server.listen(QHostAddress::LocalHost));
         MachineDraft machine(LPM_MACHINE_DRAFT);
@@ -115,7 +121,7 @@ private slots:
             push(peer,{{"v",1},{"id",read()["id"]},{"result","complete"},{"commissioned",false},
                 {"physicalRevision",QJsonValue::Null},{"revision",1},
                 {"features",QJsonObject{{"localStartupJog",enabled}}},
-                {"localJogLimitsMmPerSec",QJsonObject{{"y",25},{"z",25}}}});
+                {"localJogLimitsMmPerSec",QJsonObject{{"x",xLimit},{"y",25},{"z",25}}}});
         };
         push(peer,frame);
         QTRY_VERIFY(peer->canReadLine());
@@ -141,7 +147,7 @@ private slots:
         push(peer,frame);
         QTRY_VERIFY(get("canJog").toBool());
         const auto limits=get("jogLimits").toMap();
-        QCOMPARE(limits["x"].toInt(),0);
+        QCOMPARE(limits["x"].toInt(),xLimit);
         QCOMPARE(limits["y"].toInt(),25);
         QCOMPARE(limits["z"].toInt(),25);
         for (QString cmd:{"move","eject","spindle","drill","loadAndMeasure","testJog","indicator","touchLoad"})
@@ -149,17 +155,18 @@ private slots:
         st.setPage(5);
         st.command("transfer");
         st.setPage(2);
-        st.command("jogStart",{{"axis","x"},{"velocityMmPerSec",5}});
+        st.command("jogStart",{{"axis","x"},{"velocityMmPerSec",xLimit+0.1}});
         st.command("jogStart",{{"axis","y"},{"velocityMmPerSec",25.1}});
         QTest::qWait(100);
         QCOMPARE(peer->bytesAvailable(),0);
-        for (QString axis:{"y","z"}) {
-            st.command("jogStart",{{"axis",axis},{"velocityMmPerSec",-5}});
+        const QStringList axes=xLimit>0 ? QStringList{"x","y","z"} : QStringList{"y","z"};
+        for (const auto &axis:axes) {
+            st.command("jogStart",{{"axis",axis},{"velocityMmPerSec",-25}});
             QTRY_VERIFY(peer->canReadLine());
             auto jog=read();
             QCOMPARE(jog["cmd"].toString(),"jogStart");
             QCOMPARE(jog["axis"].toString(),axis);
-            QCOMPARE(jog["velocityMmPerSec"].toInt(),-5);
+            QCOMPARE(jog["velocityMmPerSec"].toInt(),-25);
             push(peer,{{"v",1},{"id",jog["id"]},{"result","complete"}});
             if (axis=="y") {
                 QTRY_VERIFY(peer->canReadLine());

@@ -48,12 +48,17 @@ ApplicationWindow {
         if (v.canPause && pad && pad.visible) pad.close()
         if (v.localStartupJog) {
             if (axis==="x" && !v.jogLimits.x) axis="y"
-            if (manual!==0) manual=0
+            if (!manualTabAvailable(manual)) manual=0
         }
     }
     property var cfg: station.config
     property bool fault: v.online && (s.estop || !!s.fault || !!s.recoveryRequired)
     property bool startNeeded: v.online && (!v.initialized || !s.homed) && !v.loaded
+    function manualTabAvailable(index) {
+        return !v.localStartupJog || index===0 ||
+               (index===1 && !!v.features.localSpindleTest) ||
+               (index===4 && !!v.features.pneumaticTest)
+    }
     property string axis: "x"
     property int tool: 1
     property int manual: 0
@@ -212,7 +217,7 @@ ApplicationWindow {
                     Layout.fillHeight:true; Layout.fillWidth:true
                     Layout.preferredWidth:575
                     text:["Production","Manual","Diagnostics","Settings"][index]
-                    caption:[v.running?"View the current stick":"Scan and process sticks",v.localStartupJog?"Hold to jog Y or Z":"Move axes and test tools","See readings and faults","HMI and controller"][index]
+                    caption:[v.running?"View the current stick":"Scan and process sticks",v.localStartupJog?(v.jogLimits.x>0?"Hold to jog X, Y or Z":"Hold to jog Y or Z"):"Move axes and test tools","See readings and faults","HMI and controller"][index]
                     mark:["◎","✥","∿","≡"][index]
                     primary:index===0
                     enabled:!v.localStartupJog || index!==0
@@ -377,7 +382,7 @@ ApplicationWindow {
                 spacing:15
                 Repeater {
                     model:["Axes","Spindle test","Lights & beep","Tool touch-off","Pneumatics"]
-                    TapButton {Layout.fillWidth:true;text:modelData;primary:manual===index;enabled:!v.localStartupJog || index===0 || (index===1 && !!v.features.localSpindleTest) || (index===4 && !!v.features.pneumaticTest);onClicked:{station.stopJog();if (manual===4 && index!==4) station.stopPneumatics();manual=index}}
+                    TapButton {Layout.fillWidth:true;text:modelData;primary:manual===index;enabled:manualTabAvailable(index);onClicked:{station.stopJog();if (manual===4 && index!==4) station.stopPneumatics();manual=index}}
                 }
             }
             Card {
