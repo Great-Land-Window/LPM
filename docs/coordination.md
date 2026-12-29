@@ -511,4 +511,10 @@ and physical trip and recovery tests remain open.
   checks the capability again and requires Startup before jogging. Qt
   loopback tests cover Startup, both axes, lease renewal, release, excluded
   commands and permission reset. Machining retains the commissioning gate.
+- [x] Qt re-enables hold-to-run jogging after a successful jogStop reply,
+  even if the latest periodic status still reports the previous jog.
+  Loopback coverage checks restart before the idle report.
+- [x] Hold-to-run buttons request a jog stop when the pointer leaves the button,
+  releases, or the gesture is cancelled. Sliding back inside cannot restart
+  the jog without a new press. Qt exercises the drag-off sequence with touch.
 - [ ] Verify the startup sequence and Y/Z movement on the machine.

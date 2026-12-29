@@ -175,18 +175,24 @@ private slots:
                 QCOMPARE(jog["axis"].toString(),axis);
                 push(peer,{{"v",1},{"id",jog["id"]},{"result","complete"}});
             }
+            frame["state"]="jogStart";
+            push(peer,frame);
+            QTRY_COMPARE(get("s").toMap()["state"].toString(),"jogStart");
             st.stopJog();
             QTRY_VERIFY(peer->canReadLine());
             auto stop=read();
             QCOMPARE(stop["cmd"].toString(),"jogStop");
+            QVERIFY(!get("canJog").toBool());
             push(peer,{{"v",1},{"id",stop["id"]},{"result","complete"}});
             QTRY_VERIFY(get("canJog").toBool());
+            QVERIFY(!get("idle").toBool()); // Other controls still use actual status.
         }
         peer->disconnectFromHost();
         QTRY_VERIFY(!get("online").toBool());
         QVERIFY(!get("localStartupJog").toBool() && !get("canJog").toBool() && !get("canStart").toBool());
         QTRY_VERIFY(server.hasPendingConnections());
         peer=server.nextPendingConnection();
+        frame["state"]="idle";
         push(peer,frame);
         QTRY_VERIFY(peer->canReadLine());
         QVERIFY(!get("localStartupJog").toBool() && !get("canJog").toBool());

@@ -24,7 +24,7 @@ bool Station::localStartupJog() const {
 }
 
 bool Station::canJog() const {
-    return (controls() || localStartupJog()) && initialized && idle() &&
+    return (controls() || localStartupJog()) && initialized && idle(true) &&
            cycle.isEmpty() && !touch.active() && status["loadId"].isNull() &&
            status["activeTool"].isNull() && (!localStartupJog() || status["activeId"].isNull());
 }

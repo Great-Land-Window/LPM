@@ -76,13 +76,14 @@ private:
     QHash<int,QString> pending;
     QHash<int,QDeadlineTimer> deadlines;
     QJsonObject jog;
+    bool jogStopConfirmed=false;
     QByteArray buffer;
     bool discard=false, active=true, initialized=false, hold=false, matched=false;
     int page=0, nextId=0, revision=0, load=0, step=0;
     Stick stick;
     QList<QJsonObject> steps;
     bool live() const;
-    bool idle() const;
+    bool idle(bool allowStoppedJog=false) const;
     bool ready() const;
     bool busy() const;
     bool editable() const;

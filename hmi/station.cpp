@@ -87,8 +87,11 @@ bool Station::busy() const {
         if (name!="getPosition" && name!="indicator" && name!="airRenew") return true;
     return !jog.isEmpty();
 }
-bool Station::idle() const {
-    return !status["pneumaticTest"].toArray().contains(true) && live() && !recovering && !status["ejectRequired"].toBool() && !hold && !busy() && status["state"]=="idle" && status["homed"].toBool()
+bool Station::idle(bool allowStoppedJog) const {
+    // A completed jogStop ends the jog before the next periodic status arrives.
+    const bool idleState=status["state"]=="idle" ||
+        (allowStoppedJog && jogStopConfirmed && status["state"]=="jogStart");
+    return !status["pneumaticTest"].toArray().contains(true) && live() && !recovering && !status["ejectRequired"].toBool() && !hold && !busy() && idleState && status["homed"].toBool()
         && !status["estop"].toBool() && status["fault"].isNull() && !status["recoveryRequired"].toBool();
 }
 bool Station::ready() const {
@@ -219,7 +222,7 @@ void Station::offline(QString reason) {
     touch={}; captureId=0; touchMove.clear();
     if (physical() || physicalRevision) initialized=false;
     status={}; positions={}; age.invalidate(); pending.clear(); deadlines.clear();
-    jogTimer.stop(); jog={}; calculationTimer.stop();
+    jogTimer.stop(); jog={}; jogStopConfirmed=false; calculationTimer.stop();
     if (cycle.isEmpty()) {hold=false; stage="Waiting";}
     if (!cycle.isEmpty()) {
         if (matched && !steps.isEmpty() && stage!="Ejecting") {hold=true;stage="Connection lost";}
@@ -260,6 +263,7 @@ void Station::eventLine(QJsonObject data) {
             tracePneumatics("RX status",{{"pneumaticTest",data["pneumaticTest"]},
                 {"beamBlocked",data["beamBlocked"]},{"estop",data["estop"]},{"fault",data["fault"]}});
         bool first=status.isEmpty();
+        jogStopConfirmed=false;
         status=data; age.restart(); positions={};
         bool fault=data["estop"].toBool() || !data["fault"].isNull() || data["recoveryRequired"].toBool();
         if (first && machine) send("configStatus");
@@ -388,7 +392,7 @@ void Station::command(QString name,QVariantMap fields) {
             if ((data.contains("pulse") || data.contains("stopPulse")) && !features["mastPulse"].toBool()) return;
             send(name,data);
         }
-        else if (idle() && initialized) {
+        else if ((idle() && initialized) || (name=="jogStart" && canJog())) {
             if (name=="jogStart" || name=="testJog") {
                 const bool test=name=="testJog";
                 const QString axis=data["axis"].toString();
@@ -398,6 +402,7 @@ void Station::command(QString name,QVariantMap fields) {
                     (test ? !canTestJog() : !status["activeTool"].isNull())) return;
                 jog={{"axis",axis},{"velocityMmPerSec",velocity}};
                 if (test) jog["spindleTest"]=true;
+                jogStopConfirmed=false;
                 jogTimer.start(150); send("jogStart",jog);
             } else if (name=="spindle" && status["loadId"].isNull()) send(name,data);
             else if (status["activeTool"].isNull()) {
@@ -491,7 +496,8 @@ void Station::advance() {
 }
 
 void Station::finish(QString name,QJsonObject reply) {
-    if (name=="configStatus" || name=="configCommit") readConfig(reply,name=="configCommit");
+    if (name=="jogStop") jogStopConfirmed=true;
+    else if (name=="configStatus" || name=="configCommit") readConfig(reply,name=="configCommit");
     else if (name=="configBegin" || name=="configSet") nextRecord();
     else if (name=="configAbort") message=transferError.isEmpty()?"Transfer aborted":transferError;
     else if (name=="loadAndMeasure" && touch.active()) {

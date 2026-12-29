@@ -240,6 +240,18 @@ private slots:
         QTRY_VERIFY(airState().value(0).toBool());
         tap(170,245);
         QTRY_VERIFY(!airState().contains(true) && !station.view()["busy"].toBool());
+        auto jogButton=visualItem(window->contentItem(),"axisJog0");
+        QVERIFY(jogButton);
+        const auto jogCenter=jogButton->mapToScene(QPointF(jogButton->width()/2,jogButton->height()/2)).toPoint();
+        const auto outsideJog=jogButton->mapToScene(QPointF(jogButton->width()+10,jogButton->height()/2)).toPoint();
+        QTest::touchEvent(window,screen).press(0,jogCenter,window);
+        QTRY_COMPARE(station.view()["s"].toMap()["state"].toString(),"jogStart");
+        QTest::touchEvent(window,screen).move(0,outsideJog,window);
+        QTRY_VERIFY(!station.view()["busy"].toBool());
+        QTest::touchEvent(window,screen).move(0,jogCenter,window);
+        QTest::qWait(200);
+        QVERIFY(!station.view()["busy"].toBool());
+        QTest::touchEvent(window,screen).release(0,jogCenter,window);
         QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,QPoint(592,457));
         QTest::qWait(650);
         QVERIFY(station.view()["busy"].toBool());

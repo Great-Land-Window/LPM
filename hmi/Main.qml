@@ -3,6 +3,40 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 ApplicationWindow {
+    component JogHoldButton: TapButton {
+        id: holdButton
+        property bool canStart: false
+        signal jogPressed()
+        signal jogReleased()
+        enabled: holdArea.pressed || canStart
+        down: holdArea.pressed && !holdArea.ended
+        MouseArea {
+            id: holdArea
+            anchors.fill: parent
+            preventStealing: true
+            property bool ended: true
+
+            function endHold() {
+                if (ended) return
+                ended = true
+                holdButton.jogReleased()
+            }
+
+            onPressed: {
+                if (!holdButton.canStart) return
+                ended = false
+                holdButton.jogPressed()
+            }
+            onPositionChanged: point => {
+                if (point.x < 0 || point.y < 0 || point.x >= width || point.y >= height)
+                    endHold()
+            }
+            onReleased: endHold()
+            onCanceled: endHold()
+            onVisibleChanged: if (!visible) endHold()
+        }
+    }
+
     id: root
     visible: true
     width: 1280
@@ -14,7 +48,7 @@ ApplicationWindow {
         snapshot: root.v
         transientParent: root
     }
-    onClosing: { station.stopPneumatics(); monitor.close() }
+    onClosing: { station.stopJog(); station.stopPneumatics(); monitor.close() }
     function askForAction(name) {
         if (!v.physical) {station.command(name);return}
         confirmAction.action=name
@@ -445,12 +479,12 @@ ApplicationWindow {
                         Display {width:208;height:82;text:"Jog   "+jogSpeed+" mm/s";font.bold:true;horizontalAlignment:Text.AlignHCenter}
                         Repeater {
                             model:["Hold to jog −","Hold to jog +"]
-                            TapButton {
+                            JogHoldButton {
+                                objectName:"axisJog"+index
                                 text:modelData; primary:true
-                                enabled:pressed || (v.canJog && jogSpeed>0 && jogSpeed<=jogMax)
-                                onPressed:station.command("jogStart",{axis:axis,velocityMmPerSec:jogSpeed*(index?1:-1)})
-                                onReleased:station.stopJog()
-                                onCanceled:station.stopJog()
+                                canStart:v.canJog && jogSpeed>0 && jogSpeed<=jogMax
+                                onJogPressed:station.command("jogStart",{axis:axis,velocityMmPerSec:jogSpeed*(index?1:-1)})
+                                onJogReleased:station.stopJog()
                             }
                         }
                         Repeater {
@@ -500,7 +534,7 @@ ApplicationWindow {
                         spacing:14
                         Repeater {
                             model:["cw","ccw"]
-                            TapButton {text:"Start "+modelData.toUpperCase();enabled:!s.activeTool && (v.localStartupJog ? v.features.localSpindleTest && v.canJog && rpm>0 : manualCard.available && rpm>0);onClicked:station.command("spindle",{tool:tool,rpm:rpm,direction:modelData})}
+                            TapButton {text:"Start "+modelData.toUpperCase();enabled:!s.activeTool && (v.localStartupJog ? v.features.localSpindleTest && v.idle && v.canJog && rpm>0 : manualCard.available && rpm>0);onClicked:station.command("spindle",{tool:tool,rpm:rpm,direction:modelData})}
                         }
                         TapButton {text:"Stop spindle";warning:true;enabled:v.online&&!v.running;onClicked:station.command("spindle",{tool:s.activeTool || tool,rpm:0})}
                     }
@@ -512,13 +546,12 @@ ApplicationWindow {
                             onClicked:edit("Test jog · up to "+jogMax+" mm/s",jogSpeed,n=>{if (n>0 && n<=jogMax) jogSpeed=n})}
                         Repeater {
                             model:["Hold test −","Hold test +"]
-                            TapButton {
+                            JogHoldButton {
                                 objectName:"testJog"+index
                                 text:modelData; warning:enabled
-                                enabled:pressed || (v.testJog && s.activeTool===tool && jogSpeed>0 && jogSpeed<=jogMax)
-                                onPressed:station.command("testJog",{axis:axis,velocityMmPerSec:jogSpeed*(index?1:-1)})
-                                onReleased:station.stopJog()
-                                onCanceled:station.stopJog()
+                                canStart:v.testJog && s.activeTool===tool && jogSpeed>0 && jogSpeed<=jogMax
+                                onJogPressed:station.command("testJog",{axis:axis,velocityMmPerSec:jogSpeed*(index?1:-1)})
+                                onJogReleased:station.stopJog()
                             }
                         }
                         Display {height:82;text:!v.features.spindleTestJog?"Unsupported":v.testJog?"RPM reported":"Wait for RPM"; font.pixelSize:19}
