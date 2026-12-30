@@ -56,6 +56,7 @@ private:
     bool controls() const;
     bool localStartupJog() const;
     bool canJog() const;
+    bool canRetuneSpindle() const;
     bool canTransfer() const;
     bool canTestJog() const;
     QVariantMap jogLimits() const;

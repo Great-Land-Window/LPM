@@ -79,7 +79,8 @@ ApplicationWindow {
     property var v: station.view
     property var s: v.s
     onVChanged: {
-        if (v.canPause && pad && pad.visible) pad.close()
+        if (pad && pad.visible && (pad.spindleSpeedEdit ? !v.canRetuneSpindle : v.canPause))
+            pad.close()
         if (v.localStartupJog) {
             if (axis==="x" && !v.jogLimits.x) axis="y"
             if (!manualTabAvailable(manual)) manual=0
@@ -110,8 +111,9 @@ ApplicationWindow {
     property string editing
     property string keyValue
     property var setter
-    function edit(label, value, fn) {
-        if (v.canPause || v.pausing) return
+    function edit(label, value, fn, spindleSpeedEdit=false) {
+        if (v.pausing || (spindleSpeedEdit ? !v.canRetuneSpindle : v.canPause)) return
+        pad.spindleSpeedEdit=spindleSpeedEdit
         editing=label; keyValue=String(value); setter=fn; pad.open()
     }
     function phaseText(value) {
@@ -530,7 +532,19 @@ ApplicationWindow {
                     Row {
                         spacing:14
                         Repeater {model:3;TapButton {text:"Spindle "+(index+1);primary:tool===index+1;enabled:!s.activeTool;onClicked:tool=index+1}}
-                        TapButton {text:"Set "+rpm+" RPM"; onClicked:edit("Speed · RPM",rpm,n=>rpm=n)}
+                        TapButton {
+                            objectName:"spindleSpeed"
+                            text:"Set "+rpm+" RPM"
+                            enabled:!s.activeTool || (s.activeTool===tool && v.canRetuneSpindle)
+                            onClicked:{
+                                const runningTool=s.activeTool
+                                edit("Speed · RPM",rpm,n=>{
+                                    if (!Number.isInteger(n) || n<=0 || n>2147483647) return
+                                    rpm=n
+                                    if (runningTool) station.command("spindleSpeed",{tool:runningTool,rpm:n})
+                                },!!runningTool)
+                            }
+                        }
                         Display {
                             objectName:"selectedSpindleRpm"
                             width:208; height:82; font.pixelSize:21
@@ -660,6 +674,7 @@ ApplicationWindow {
     }
     Popup {
         id: pad
+        property bool spindleSpeedEdit: false
         anchors.centerIn:Overlay.overlay
         width:480;height:634;modal:true;focus:true;padding:24
         background:Rectangle {radius:18;color:"#edf3f4"}

@@ -522,4 +522,7 @@ and physical trip and recovery tests remain open.
   The Qt loopback test stops and restarts the same spindle without
   reselecting it. A rejected start requires a fresh operator press.
   Spindle test displays periodic RPM feedback for the selected spindle.
+- [x] Applying a new set RPM during a standalone spindle test sends a speed
+  update for the same spindle and direction. ClearCore retains validation.
+  Qt tests cover the running editor, direction and stopped-spindle guard.
 - [ ] Verify the startup sequence and Y/Z movement on the machine.

@@ -128,7 +128,7 @@ QVariantMap Station::view() const {
         {"retry",retry},{"recovering",recovering},{"cancelling",pending.values().contains("cancel") || data["cancelPending"].toBool()},{"machineMode",physical() || physicalRevision>0},
         {"physicalRevision",physicalRevision},{"configKnown",configKnown},{"commissioned",commissioned},
         {"canTransfer",canTransfer()},{"transfer",!transfer.isEmpty()},
-        {"spindleMessage",spindleMessage},{"localStartupJog",local},{"canJog",canJog()},{"jogLimits",jogLimits()},{"features",features.toVariantMap()},
+        {"canRetuneSpindle",canRetuneSpindle()},{"spindleMessage",spindleMessage},{"localStartupJog",local},{"canJog",canJog()},{"jogLimits",jogLimits()},{"features",features.toVariantMap()},
         {"canTestAir",canTestAir()},{"testJog",canTestJog()},{"controls",permitted},{"touch",touch.view()},
         {"online",live()},{"s",data.toVariantMap()},{"pos",positions.toVariantMap()},
         {"message",message},{"error",error},{"reader",physical()?"Scanner disabled":reader.isOpen()?"USB serial":readerError.isEmpty()?"Sample scans":readerError},
@@ -368,6 +368,13 @@ void Station::eventLine(QJsonObject data) {
 void Station::command(QString name,QVariantMap fields) {
     if (!live()) return;
     auto data=QJsonObject::fromVariantMap(fields);
+    if (name=="spindleSpeed") {
+        const double rpm=data["rpm"].toDouble();
+        if (!canRetuneSpindle() || data["tool"]!=status["activeTool"] ||
+            !(rpm>0 && rpm<=INT_MAX) || rpm!=int(rpm)) return;
+        send("spindle",{{"tool",status["activeTool"]},{"rpm",int(rpm)},{"direction",status["direction"]}});
+        return;
+    }
     if (name=="transfer" && page==5) {startTransfer();return;}
     if (name=="abortTransfer" && !transfer.isEmpty()) {
         if (transferIndex==transfer.size()) return notify("Waiting for commit result");
@@ -422,6 +429,15 @@ void Station::command(QString name,QVariantMap fields) {
             }
         } else if (name=="spindle" && data["rpm"].toInt(-1)==0) send(name,data);
     }
+}
+
+bool Station::canRetuneSpindle() const {
+    const int tool=status["activeTool"].toInt();
+    const auto direction=status["direction"];
+    return (controls() || (localStartupJog() && features["localSpindleTest"]==true)) &&
+           initialized && idle() && page==2 && active && transfer.isEmpty() && cycle.isEmpty() &&
+           !touch.active() && !status["cancelPending"].toBool() && status["activeId"].isNull() &&
+           status["loadId"].isNull() && tool>=1 && tool<=3 && (direction=="cw" || direction=="ccw");
 }
 
 bool Station::canTestAir() const {

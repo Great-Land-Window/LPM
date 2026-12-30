@@ -199,6 +199,14 @@ private slots:
         QCOMPARE(rpmReadout->property("text").toString(),QString("Actual — RPM"));
         station.command("spindle",{{"tool",1},{"rpm",9000},{"direction","cw"}});
         QTRY_COMPARE(rpmReadout->property("text").toString(),QString("Actual 9000 RPM"));
+        auto speedEditor=window->findChild<QQuickItem*>("spindleSpeed");
+        QVERIFY(speedEditor && speedEditor->isEnabled());
+        const auto speedCenter=speedEditor->mapToScene(speedEditor->boundingRect().center()).toPoint();
+        tap(speedCenter.x(),speedCenter.y());
+        QCOMPARE(window->property("editing").toString(),QString("Speed · RPM"));
+        QVERIFY(window->setProperty("keyValue","8000"));
+        tap(790,650); // Apply while the selected spindle is running.
+        QTRY_COMPARE(rpmReadout->property("text").toString(),QString("Actual 8000 RPM"));
         station.command("spindle",{{"tool",1},{"rpm",0}});
         QTRY_COMPARE(rpmReadout->property("text").toString(),QString("Actual — RPM"));
         QTRY_VERIFY(station.view()["idle"].toBool());
